@@ -187,6 +187,7 @@ public sealed class FirestoreSalesCustomerRepository(FirestoreDb firestore, ICus
             await doc.Reference.DeleteAsync(cancellationToken: cancellationToken);
         }
 
+        customerListCache.InvalidateSalesCustomers();
         return true;
     }
 

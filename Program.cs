@@ -35,6 +35,8 @@ builder.Services.AddSingleton(StorageClient.Create());
 builder.Services.AddDistributedMemoryCache();
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<IInvoiceUploadReconciliationStore, FirestoreInvoiceUploadReconciliationStore>();
+builder.Services.AddSingleton<InvoiceImageLookupCache>();
+builder.Services.AddSingleton<InvoiceQueryCache>();
 builder.Services.AddSingleton<IInvoiceQueryRepository, FirestoreInvoiceQueryRepository>();
 builder.Services.AddSingleton<IInvoiceMaintenanceRepository, FirestoreInvoiceMaintenanceRepository>();
 builder.Services.AddSingleton<IInvoiceRepository, FirestoreInvoiceRepository>();

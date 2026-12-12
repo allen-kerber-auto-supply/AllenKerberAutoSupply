@@ -3,7 +3,7 @@ using Google.Cloud.Firestore;
 
 namespace AllenKerberAutoSupply.Data;
 
-public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore) : IInvoiceQueryRepository
+public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore, InvoiceQueryCache queryCache) : IInvoiceQueryRepository
 {
     public async Task<InvoiceSearchPage> FindAsync(string? invoiceNumber, string? customerNumber, string? sortKey, string? sortDirection, int page, CancellationToken cancellationToken)
     {
@@ -17,7 +17,8 @@ public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore) : IIn
         {
             query = query.WhereEqualTo(nameof(Invoice.CustomerNumber), custNo);
         }
-        return await GetChargeInvoiceSearchPageAsync(query, sortKey, sortDirection, page, cancellationToken);
+        string cacheKey = $"find:{CachePartExact(invoiceNumber)}:{CachePart(customerNumber)}:{CachePart(sortKey)}:{CachePart(sortDirection)}:{page}";
+        return await GetChargeInvoiceSearchPageAsync(query, sortKey, sortDirection, page, cacheKey, cancellationToken);
     }
 
     public async Task<InvoiceSearchPage> GetInvoiceDataByDtmAsync(DateTime beginDate, DateTime endDate, string? sortKey, string? sortDirection, int page, CancellationToken cancellationToken = default, int? storeNumber = null)
@@ -32,7 +33,8 @@ public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore) : IIn
         {
             query = query.WhereEqualTo(nameof(Invoice.StoreNumber), storeNumber.Value);
         }
-        return await GetChargeInvoiceSearchPageAsync(query, sortKey, sortDirection, page, cancellationToken);
+        string cacheKey = $"date:{beginDate.Ticks}:{endDate.Ticks}:{storeNumber}:{CachePart(sortKey)}:{CachePart(sortDirection)}:{page}";
+        return await GetChargeInvoiceSearchPageAsync(query, sortKey, sortDirection, page, cacheKey, cancellationToken);
     }
 
     public async Task<InvoiceSearchPage> GetInvoiceDataByDtmAndCustomerAsync(DateTime beginDate, DateTime endDate, int customerNumber, string? sortKey, string? sortDirection, int page, CancellationToken cancellationToken = default)
@@ -44,18 +46,25 @@ public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore) : IIn
             .WhereEqualTo(nameof(Invoice.CustomerNumber), customerNumber)
             .WhereGreaterThanOrEqualTo(nameof(Invoice.InvoiceDate), startTimestamp)
             .WhereLessThanOrEqualTo(nameof(Invoice.InvoiceDate), endTimestamp);
-        return await GetChargeInvoiceSearchPageAsync(query, sortKey, sortDirection, page, cancellationToken);
+        string cacheKey = $"customer-date:{customerNumber}:{beginDate.Ticks}:{endDate.Ticks}:{CachePart(sortKey)}:{CachePart(sortDirection)}:{page}";
+        return await GetChargeInvoiceSearchPageAsync(query, sortKey, sortDirection, page, cacheKey, cancellationToken);
     }
 
     public async Task<IReadOnlyList<Invoice>> GetInvoicesForTrendAsync(DateTime beginDate, DateTime endDate, CancellationToken cancellationToken = default)
     {
         var startTimestamp = Timestamp.FromDateTime(DateTime.SpecifyKind(beginDate, DateTimeKind.Utc));
         var endTimestamp = Timestamp.FromDateTime(DateTime.SpecifyKind(endDate, DateTimeKind.Utc));
-        var snapshot = await firestore.Collection("invoices")
-            .WhereGreaterThanOrEqualTo(nameof(Invoice.InvoiceDate), startTimestamp)
-            .WhereLessThanOrEqualTo(nameof(Invoice.InvoiceDate), endTimestamp)
-            .GetSnapshotAsync(cancellationToken);
-        return snapshot.Documents.Select(document => document.ConvertTo<Invoice>()).ToArray();
+        return await queryCache.GetOrCreateAsync(
+            $"trend:{beginDate.Ticks}:{endDate.Ticks}",
+            async () =>
+            {
+                var snapshot = await firestore.Collection("invoices")
+                    .WhereGreaterThanOrEqualTo(nameof(Invoice.InvoiceDate), startTimestamp)
+                    .WhereLessThanOrEqualTo(nameof(Invoice.InvoiceDate), endTimestamp)
+                    .GetSnapshotAsync(cancellationToken);
+                return (IReadOnlyList<Invoice>)snapshot.Documents.Select(document => document.ConvertTo<Invoice>()).ToArray();
+            },
+            cancellationToken);
     }
 
     public async Task<IReadOnlyList<Invoice>> GetInvoicesForTrendCustomersAsync(
@@ -65,16 +74,24 @@ public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore) : IIn
         if (customerNumbers.Count == 0)
             return [];
 
-        var invoices = new List<Invoice>();
-        foreach (var customerChunk in customerNumbers.Where(number => number > 0).Distinct().Chunk(30))
-        {
-            var snapshot = await firestore.Collection("invoices")
-                .WhereIn(nameof(Invoice.CustomerNumber), customerChunk.Cast<object>())
-                .GetSnapshotAsync(cancellationToken);
-            invoices.AddRange(snapshot.Documents.Select(document => document.ConvertTo<Invoice>()));
-        }
+        var normalizedCustomerNumbers = customerNumbers.Where(number => number > 0).Distinct().ToArray();
+        string cacheKey = $"trend-customers:{string.Join(",", normalizedCustomerNumbers)}";
+        return await queryCache.GetOrCreateAsync(
+            cacheKey,
+            async () =>
+            {
+                var invoices = new List<Invoice>();
+                foreach (var customerChunk in normalizedCustomerNumbers.Chunk(30))
+                {
+                    var snapshot = await firestore.Collection("invoices")
+                        .WhereIn(nameof(Invoice.CustomerNumber), customerChunk.Cast<object>())
+                        .GetSnapshotAsync(cancellationToken);
+                    invoices.AddRange(snapshot.Documents.Select(document => document.ConvertTo<Invoice>()));
+                }
 
-        return invoices;
+                return (IReadOnlyList<Invoice>)invoices;
+            },
+            cancellationToken);
     }
 
     public async Task<InvoiceSearchPage> GetInvoiceDataByInvoiceNumberAsync(string invoiceNumber, string? sortKey, string? sortDirection, int page, CancellationToken cancellationToken = default)
@@ -87,14 +104,22 @@ public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore) : IIn
 
         Query query = InvoiceSearchPageFactory.ApplyOrdering(firestore.Collection("invoices"), sortKey, sortDirection);
 
-        var snapshot = await query.GetSnapshotAsync(cancellationToken);
-        var invoices = snapshot.Documents
-            .Select(d => d.ConvertTo<Invoice>())
-            .Where(InvoiceRules.IsChargeInvoice)
-            .Where(invoice => invoice.InvoiceNumber.Contains(raw, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        return await queryCache.GetOrCreateAsync(
+            $"invoice-number:{CachePart(raw)}:{CachePart(sortKey)}:{CachePart(sortDirection)}:{page}",
+            async () =>
+            {
+                var snapshot = await query.GetSnapshotAsync(cancellationToken);
+                var invoices = snapshot.Documents
+                    .Select(d => d.ConvertTo<Invoice>())
+                    .Where(InvoiceRules.IsChargeInvoice)
+                    .Where(invoice => invoice.InvoiceNumber.Contains(raw, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
 
-        return InvoiceSearchPageFactory.Create(invoices.Skip(page * InvoiceSearchPageFactory.PageSize).Take(InvoiceSearchPageFactory.PageSize), invoices.Count);
+                return InvoiceSearchPageFactory.Create(
+                    invoices.Skip(page * InvoiceSearchPageFactory.PageSize).Take(InvoiceSearchPageFactory.PageSize),
+                    invoices.Count);
+            },
+            cancellationToken);
     }
 
     public async Task<InvoiceSearchPage> GetInvoiceDataByInvoiceNumberAndCustomerAsync(string invoiceNumber, int customerNumber, string? sortKey, string? sortDirection, int page, CancellationToken cancellationToken = default)
@@ -109,33 +134,48 @@ public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore) : IIn
             .WhereEqualTo(nameof(Invoice.CustomerNumber), customerNumber);
         query = InvoiceSearchPageFactory.ApplyOrdering(query, sortKey, sortDirection);
 
-        var snapshot = await query.GetSnapshotAsync(cancellationToken);
-        var invoices = snapshot.Documents
-            .Select(d => d.ConvertTo<Invoice>())
-            .Where(InvoiceRules.IsChargeInvoice)
-            .Where(invoice => invoice.InvoiceNumber.Contains(raw, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        return await queryCache.GetOrCreateAsync(
+            $"customer-invoice-number:{customerNumber}:{CachePart(raw)}:{CachePart(sortKey)}:{CachePart(sortDirection)}:{page}",
+            async () =>
+            {
+                var snapshot = await query.GetSnapshotAsync(cancellationToken);
+                var invoices = snapshot.Documents
+                    .Select(d => d.ConvertTo<Invoice>())
+                    .Where(InvoiceRules.IsChargeInvoice)
+                    .Where(invoice => invoice.InvoiceNumber.Contains(raw, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
 
-        return InvoiceSearchPageFactory.Create(invoices.Skip(page * InvoiceSearchPageFactory.PageSize).Take(InvoiceSearchPageFactory.PageSize), invoices.Count);
+                return InvoiceSearchPageFactory.Create(
+                    invoices.Skip(page * InvoiceSearchPageFactory.PageSize).Take(InvoiceSearchPageFactory.PageSize),
+                    invoices.Count);
+            },
+            cancellationToken);
     }
 
-    private static async Task<InvoiceSearchPage> GetChargeInvoiceSearchPageAsync(
+    private async Task<InvoiceSearchPage> GetChargeInvoiceSearchPageAsync(
         Query query,
         string? sortKey,
         string? sortDirection,
         int page,
+        string cacheKey,
         CancellationToken cancellationToken)
     {
-        var snapshot = await query.GetSnapshotAsync(cancellationToken);
-        var invoices = snapshot.Documents
-            .Select(document => document.ConvertTo<Invoice>())
-            .Where(InvoiceRules.IsChargeInvoice)
-            .ToList();
+        return await queryCache.GetOrCreateAsync(
+            cacheKey,
+            async () =>
+            {
+                var snapshot = await query.GetSnapshotAsync(cancellationToken);
+                var invoices = snapshot.Documents
+                    .Select(document => document.ConvertTo<Invoice>())
+                    .Where(InvoiceRules.IsChargeInvoice)
+                    .ToList();
 
-        var ordered = InvoiceSearchPageFactory.ApplyOrdering(invoices, sortKey, sortDirection);
-        return InvoiceSearchPageFactory.Create(
-            ordered.Skip(Math.Max(0, page) * InvoiceSearchPageFactory.PageSize).Take(InvoiceSearchPageFactory.PageSize),
-            invoices.Count);
+                var ordered = InvoiceSearchPageFactory.ApplyOrdering(invoices, sortKey, sortDirection);
+                return InvoiceSearchPageFactory.Create(
+                    ordered.Skip(Math.Max(0, page) * InvoiceSearchPageFactory.PageSize).Take(InvoiceSearchPageFactory.PageSize),
+                    invoices.Count);
+            },
+            cancellationToken);
     }
 
     public async Task<IReadOnlyList<StatementInvoiceItem>> GetStatementInvoicesAsync(int customerNumber, DateTime fromDate, DateTime toDate, string commaSeparatedInvoiceNumbers, CancellationToken cancellationToken = default)
@@ -191,4 +231,10 @@ public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore) : IIn
 
         return results.OrderBy(r => r.InvoiceNumber).ToList();
     }
+
+    private static string CachePart(string? value) =>
+        Uri.EscapeDataString((value ?? string.Empty).Trim().ToUpperInvariant());
+
+    private static string CachePartExact(string? value) =>
+        Uri.EscapeDataString((value ?? string.Empty).Trim());
 }

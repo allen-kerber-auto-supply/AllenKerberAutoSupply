@@ -11,10 +11,19 @@ public sealed class FirestoreInvoiceImageRepository(
     FirestoreDb firestore,
     StorageClient storageClient,
     IOptions<GoogleCloudOptions> gcpOptions,
-    IInvoiceUploadReconciliationStore reconciliationStore) : IInvoiceImageRepository
+    IInvoiceUploadReconciliationStore reconciliationStore,
+    InvoiceImageLookupCache lookupCache,
+    InvoiceQueryCache queryCache) : IInvoiceImageRepository
 {
 
-    public async Task<InvoiceImageLookup?> GetInvoiceImageLookupAsync(string invoiceNumber, int storeNumber, CancellationToken cancellationToken = default)
+    public Task<InvoiceImageLookup?> GetInvoiceImageLookupAsync(string invoiceNumber, int storeNumber, CancellationToken cancellationToken = default) =>
+        lookupCache.GetOrCreateAsync(
+            invoiceNumber,
+            storeNumber,
+            () => LoadInvoiceImageLookupAsync(invoiceNumber, storeNumber, cancellationToken),
+            cancellationToken);
+
+    private async Task<InvoiceImageLookup?> LoadInvoiceImageLookupAsync(string invoiceNumber, int storeNumber, CancellationToken cancellationToken)
     {
         string raw = (invoiceNumber ?? string.Empty).Trim();
         string normalized = raw;
@@ -373,6 +382,9 @@ public sealed class FirestoreInvoiceImageRepository(
                 }
             }, cancellationToken: cancellationToken);
 
+            lookupCache.Invalidate();
+            queryCache.Invalidate();
+
             foreach (var (bucket, name) in replacedObjectNames)
             {
                 if (string.Equals(name, finalObjectName, StringComparison.Ordinal) &&
@@ -416,6 +428,7 @@ public sealed class FirestoreInvoiceImageRepository(
             DeleteDuplicateImageDocuments(transaction, matchingImages, documentReference);
         }, cancellationToken: cancellationToken);
 
+        lookupCache.Invalidate();
         return lookup;
     }
 
@@ -569,9 +582,13 @@ public sealed class FirestoreInvoiceImageRepository(
             }
         }
 
+        lookupCache.Invalidate();
+        queryCache.Invalidate();
         foreach (var document in matches)
             await document.Reference.DeleteAsync(cancellationToken: cancellationToken);
 
+        lookupCache.Invalidate();
+        queryCache.Invalidate();
         await reconciliationStore.ReconcileStoreAsync(storeNumber, cancellationToken);
     }
 
@@ -625,6 +642,9 @@ public sealed class FirestoreInvoiceImageRepository(
             await Task.CompletedTask;
         }, cancellationToken: cancellationToken);
 
+        lookupCache.Invalidate();
+        queryCache.Invalidate();
+
         if (currentInvoiceDocument is not null && currentInvoiceDocument.Id != replacementInvoiceDocument?.Id)
         {
             await currentInvoiceDocument.Reference.UpdateAsync(new Dictionary<string, object>
@@ -643,6 +663,8 @@ public sealed class FirestoreInvoiceImageRepository(
             }, cancellationToken: cancellationToken);
         }
 
+        lookupCache.Invalidate();
+        queryCache.Invalidate();
         await reconciliationStore.ReconcileStoreAsync(storeNumber, cancellationToken);
     }
 

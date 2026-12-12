@@ -10,7 +10,8 @@ public sealed class FirestoreInvoiceMaintenanceRepository(
     FirestoreDb firestore,
     IInvoiceImageRepository invoiceImageRepository,
     IInvoiceUploadReconciliationStore reconciliationStore,
-    IOptions<GoogleCloudOptions> googleCloudOptions) : IInvoiceMaintenanceRepository
+    IOptions<GoogleCloudOptions> googleCloudOptions,
+    InvoiceQueryCache queryCache) : IInvoiceMaintenanceRepository
 {
     public async Task<IReadOnlyList<int>> GetDistinctStoreNumbersAsync(CancellationToken cancellationToken = default)
     {
@@ -85,9 +86,11 @@ public sealed class FirestoreInvoiceMaintenanceRepository(
                 StringComparison.OrdinalIgnoreCase))
             .ToList();
 
+        queryCache.Invalidate();
         foreach (var document in matches)
             await document.Reference.DeleteAsync(cancellationToken: cancellationToken);
 
+        queryCache.Invalidate();
         await reconciliationStore.ReconcileStoreAsync(storeNumber, cancellationToken);
     }
 
@@ -114,6 +117,7 @@ public sealed class FirestoreInvoiceMaintenanceRepository(
             PoNumber = (poNumber ?? string.Empty).Trim(),
         };
 
+        queryCache.Invalidate();
         await docRef.SetAsync(invoice, SetOptions.Overwrite, cancellationToken);
         var imageLookup = await invoiceImageRepository.UpsertInvoiceLookupAsync(normalized, storeNumber, cancellationToken);
         var imageObjectName = !string.IsNullOrWhiteSpace(imageLookup.ObjectName)
@@ -125,6 +129,7 @@ public sealed class FirestoreInvoiceMaintenanceRepository(
             { nameof(Invoice.ImageObjectName), imageObjectName }
         }, cancellationToken: cancellationToken);
 
+        queryCache.Invalidate();
         return true;
     }
 
@@ -162,6 +167,7 @@ public sealed class FirestoreInvoiceMaintenanceRepository(
                 snapshot => int.Parse(snapshot.Reference.Id, CultureInfo.InvariantCulture),
                 snapshot => snapshot.TryGetValue("CustomerName", out string name) ? name : string.Empty);
 
+        queryCache.Invalidate();
         var imageSnapshot = await firestore.Collection("invoice_images")
             .WhereEqualTo(nameof(InvoiceImageLookup.StoreNumber), storeNumber)
             .GetSnapshotAsync(cancellationToken);
@@ -199,6 +205,8 @@ public sealed class FirestoreInvoiceMaintenanceRepository(
 
         if (currentBatch.Count > 0)
             await CommitInvoiceBatchAsync(currentBatch, customerNames, storeNumber, cancellationToken);
+
+        queryCache.Invalidate();
     }
 
     private async Task CommitInvoiceBatchAsync(
@@ -262,6 +270,7 @@ public sealed class FirestoreInvoiceMaintenanceRepository(
                 transaction.Set(item.InvoiceReference, invoice, SetOptions.Overwrite);
             }
         }, cancellationToken: cancellationToken);
+        queryCache.Invalidate();
     }
 
     public async Task<bool> InsertInvoiceDataAsync(int customerNumber, string invoiceNumber, DateTime invoiceDate, decimal invoiceAmount, string transactionType, int employeeId, int storeNumber, string paymentMethod, string poNumber, CancellationToken cancellationToken = default)
