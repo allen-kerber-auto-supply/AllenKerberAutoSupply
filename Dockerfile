@@ -1,5 +1,5 @@
 # 1. Build Stage (Includes .NET SDK and the latest Node.js)
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 # Install the latest Node.js version and npm
@@ -23,7 +23,7 @@ RUN mkdir -p /app/publish/ClientApp/dist && \
      cp -r /src/ClientApp/dist/* /app/publish/ClientApp/dist/)
 
 # 2. Runtime Stage
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 
 # Copy the compiled output from the build stage
