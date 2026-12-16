@@ -26,7 +26,7 @@ export class InvoiceSearchComponent implements OnInit {
   customerName = '';
   selectedStore = 0;
   storeOptions: number[] = [];
-  dateFrom = this.dateValue(-30);
+  dateFrom = this.dateValue(-1);
   dateTo = this.dateValue(0);
   today = this.dateValue(0);
   searchPerformed = false;
