@@ -10,9 +10,13 @@ using Grpc.Core;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OAuth;
+using MigraDocCore.DocumentObjectModel.MigraDoc.DocumentObjectModel.Shapes;
 using Resend;
+using SixLabors.ImageSharp.PixelFormats;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+
+ImageSource.ImageSourceImpl = new ImageSharp3ImageSource<Rgba32>();
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.Configure<GoogleCloudOptions>(builder.Configuration.GetSection(GoogleCloudOptions.SectionName));
