@@ -256,19 +256,24 @@ from historical invoice and matched closed-call events. Each monthly example
 uses only activity up to its cutoff and compares the latest available portion
 of the 90-day period with the matching dates one calendar year earlier. The
 current and prior-year windows are kept the same length, including when source
-history only covers part of the earlier window. An account is included when it
-had an invoice within the preceding calendar year and is labeled at risk when it
-has no invoice during the following 90 days. Invoice and matched-call features
-use the same seasonal comparison. Cutoffs without a fully observed 90-day label
-window are excluded. The training table is replaced on each run to avoid
-duplicating examples; the current feature snapshot table continues to append
-runs.
+history only covers part of the earlier window. An account is included only when
+it has invoices in at least three of the four trailing three-month periods at
+the cutoff. This excludes irregular and long-inactive accounts while retaining
+accounts that missed one recent period as possible early-warning cases. Included
+accounts are labeled at risk when they have no invoice during the following 90
+days. Invoice and matched-call features use the same seasonal comparison.
+Cutoffs without a fully observed 90-day label window are excluded. The training
+table is replaced on each run to avoid duplicating examples; the current
+feature snapshot table continues to append runs.
 
 The export also resolves earlier model predictions as outcomes become known.
-If an export observes an invoice after scoring and within the next 90 days, it
-records the missed prediction at that export; if no invoice has appeared, it
-waits until the full 90-day window ends before recording that outcome. It appends the
-original prediction, numeric features, and observed outcome to
+For a regular account, if an export observes an invoice after scoring and within
+the next 90 days, it records the corrected prediction at that export; if no
+invoice has appeared, it waits until the full 90-day window ends before recording
+that outcome. Predictions for accounts that did not meet the regular-activity
+rule at scoring time are marked resolved without a label, so they are not reused
+for training or checked on every later export. The export appends the original
+prediction, numeric features, and any observed outcome to
 `opportunity_insights.retention_model_predictions`. The trainer records
 predictions under a stable account-and-month ID; only the latest score for that
 ID is eligible for outcome resolution and training. The export appends an
@@ -342,9 +347,12 @@ account features and account names for the internal SalesAdmin review list.
 Contact names, phone numbers, invoice numbers, and free-text call comments
 remain excluded. The training job fits logistic regression on the training
 period, evaluates it on the purged time-based holdout, then scores current
-accounts and adds a ranked review list with account names, estimated
-probabilities, a year-over-year decline score, and observable invoice/call
-activity signals.
+accounts meeting the regular-activity rule and adds a ranked review list with
+account names, estimated probabilities, a year-over-year decline score, and
+observable invoice/call activity signals. Same-period comparisons use matching
+90-day windows from the current and prior year. Recorded call duration remains
+in the exported data but is excluded from model features and score calculations
+because it may not represent actual call length.
 
 The list ranks Accounts with an invoice baseline in the prior-year comparison
 period before accounts without one, then sorts each group by estimated risk.
@@ -360,8 +368,9 @@ actions.
 Training consumes Vertex AI and Cloud Storage resources and may incur charges.
 
 During each training run, Gemini 3.8 Flash generates a business-friendly
-explanation for each of the top 10 ranked accounts. The explanations use the
-account's invoice and sales-call measurements and model results, and appear in
+explanation for each of the top 10 ranked accounts and every account with an
+estimated 90-day inactivity risk of 99% or higher. The explanations use the
+account's invoice activity, sales-call counts, and model results, and appear in
 **Ranking details** alongside the exact scoring formula and feature
 contributions. The request does not include invoice documents, contact details,
 or free-text call comments. Gemini is called through the US multi-region

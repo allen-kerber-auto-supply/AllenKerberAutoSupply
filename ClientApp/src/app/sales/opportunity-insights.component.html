@@ -31,7 +31,7 @@
             <div class="training-metric">
               <span>Accounts Compared</span>
               <strong>{{ metrics.customersScored || 0 | number }}</strong>
-              <small>Accounts with invoice activity in the past 12 months</small>
+              <small>Regular accounts with invoices in at least 3 of the last 4 trailing three-month periods</small>
             </div>
             <div class="training-metric">
               <span>Accounts With a Decline</span>
@@ -58,7 +58,7 @@
             <div class="training-metric">
               <span>Customers Included in This Ranking</span>
               <strong>{{ metrics.customersScored === undefined || metrics.customersScored === null ? 'Not available' : (metrics.customersScored | number) }}</strong>
-              <small>Customers with invoice activity in the past year</small>
+              <small>Regular accounts with invoices in at least 3 of the last 4 trailing three-month periods</small>
             </div>
           </ng-template>
         </div>
@@ -85,9 +85,10 @@
         </div>
 
         <div class="top-ranked-explanations" *ngIf="metrics.topRankedCustomers?.length">
-          <h3>Why these customers ranked in the top 10</h3>
+          <h3>AI Explanations for Top 10 and Accounts at 99% or Higher</h3>
           <p class="metrics-explainer">
             These explanations were generated during training from each account’s invoice and sales-call history.
+            Accounts outside the top 10 are included when their estimated 90-day inactivity risk is at least 99%.
             Expand “Show score calculation” to see the model’s exact inputs and formula.
           </p>
           <article class="ranked-explanation" *ngFor="let customer of metrics.topRankedCustomers">
@@ -152,27 +153,26 @@
       <div>
         <p class="eyebrow">Vertex AI Batch Scoring</p>
         <h2>Generate a Year-Over-Year Ranking</h2>
-        <p>Refresh changed invoice and sales-call data, then fit on all labeled history and rank accounts by estimated 90-day inactivity risk.</p>
+        <p>Refresh changed invoice and sales-call data, then rank regular accounts by estimated 90-day inactivity risk and compare each 90-day period with the same period last year.</p>
       </div>
     </div>
 
     <div class="training-actions">
       <button
+        *ngIf="!isGenerationInProgress"
         type="button"
         class="button primary"
-        [disabled]="startingTraining || startingExport || awaitingExportForRanking || trainingStatus && !trainingStatus.isDone"
-        (click)="startRetentionTraining()">
-        <span class="training-spinner" *ngIf="startingTraining || startingExport || awaitingExportForRanking" aria-hidden="true"></span>
-        <span>{{ startingExport || awaitingExportForRanking ? 'Updating data…' : startingTraining ? 'Starting…' : trainingStatus && !trainingStatus.isDone ? 'Training…' : trainingStatus?.isDone ? 'Generate again' : 'Generate Rankings' }}</span>
+        (click)="requestRetentionTraining()">
+        <span>{{ trainingStatus?.isDone ? 'Generate again' : 'Generate Rankings' }}</span>
       </button>
       <div
         class="training-run-status is-running"
-        *ngIf="startingExport || awaitingExportForRanking"
+        *ngIf="startingExport || awaitingExportForRanking || startingTraining"
         role="status"
         aria-live="polite">
         <span class="training-run-state">
           <span class="training-spinner" aria-hidden="true"></span>
-          Updating accumulated invoice and sales-call data before ranking
+          {{ startingTraining ? 'Starting Vertex AI ranking job' : 'Updating accumulated invoice and sales-call data before ranking' }}
         </span>
       </div>
       <div
@@ -209,6 +209,69 @@
       automatically trigger outreach. Vertex AI and Cloud Storage usage may incur charges.
     </p>
     </section>
+
+    <div
+      *ngIf="showTrainingConfirmation"
+      class="ranking-confirmation-backdrop"
+      role="presentation"
+      (click)="closeTrainingConfirmation()">
+      <section
+        class="ranking-confirmation-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ranking-confirmation-title"
+        aria-describedby="ranking-confirmation-description"
+        (click)="$event.stopPropagation()">
+        <div class="ranking-confirmation-heading">
+          <div class="ranking-confirmation-icon" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M5 23.5 12.5 16l5 5L27 11.5" />
+              <path d="M20 11.5h7v7" />
+              <path d="M5 27h22" />
+            </svg>
+          </div>
+          <button
+            type="button"
+            class="ranking-confirmation-close"
+            aria-label="Close confirmation"
+            (click)="closeTrainingConfirmation()">
+            &times;
+          </button>
+        </div>
+
+        <p class="ranking-confirmation-eyebrow">Opportunity ranking run</p>
+        <h2 id="ranking-confirmation-title">Refresh data and generate rankings?</h2>
+        <p id="ranking-confirmation-description" class="ranking-confirmation-description">
+          The latest invoice and sales-call changes will be exported first. When that completes,
+          Vertex AI will train and score the eligible customer accounts.
+        </p>
+
+        <div class="ranking-confirmation-steps" aria-label="What will happen">
+          <div>
+            <span class="ranking-step-number">01</span>
+            <span><strong>Sync changed data</strong><small>Incremental Firestore export</small></span>
+            <span class="ranking-step-check" aria-hidden="true">✓</span>
+          </div>
+          <div>
+            <span class="ranking-step-number">02</span>
+            <span><strong>Build the ranking</strong><small>Vertex AI training and scoring</small></span>
+            <span class="ranking-step-spark" aria-hidden="true">✦</span>
+          </div>
+        </div>
+
+        <p class="ranking-confirmation-cost">
+          This run may take a few minutes. Vertex AI and Cloud Storage usage may incur charges.
+        </p>
+
+        <div class="ranking-confirmation-actions">
+          <button type="button" class="button secondary" (click)="closeTrainingConfirmation()">Cancel</button>
+          <button type="button" class="button primary ranking-confirm-button" (click)="confirmRetentionTraining()">
+            Start ranking
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </section>
+    </div>
   </ng-template>
 
   <ng-template #currentRanking>
@@ -337,7 +400,7 @@
         </div>
 
         <ng-template #noPriorityAccounts>
-          <p class="empty-risk-list">No accounts met the trailing-12-month invoice activity requirement.</p>
+          <p class="empty-risk-list">No accounts met the regular activity requirement: invoices in at least 3 of the last 4 trailing three-month periods.</p>
         </ng-template>
 
         <p class="risk-ranking-note">
@@ -347,6 +410,8 @@
           </span>
           <span *ngIf="metrics.modelTrained !== false">
             Estimated risk is the model's probability of no invoice in the 90 days after scoring.
+            Only accounts with invoices in at least 3 of the last 4 trailing three-month periods are included,
+            filtering out irregular and long-inactive accounts.
             Accounts with a prior-year invoice baseline rank before accounts without one; within each
             group, higher estimated risk ranks first. A Sales Admin's “Not Risky” review is lower-weight
             guidance for future training, does not change this ranking, and is not proof the account is safe.

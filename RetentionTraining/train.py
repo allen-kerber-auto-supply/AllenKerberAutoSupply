@@ -18,7 +18,6 @@ FEATURE_COLUMNS = (
     "completed_call_count_same_period_last_year",
     "other_closed_call_count_last_90_days",
     "other_closed_call_count_same_period_last_year",
-    "average_call_duration_minutes_last_90_days",
 )
 FEATURE_LABELS = {
     "comparison_window_days": "Days of invoice history available",
@@ -31,7 +30,6 @@ FEATURE_LABELS = {
     "completed_call_count_same_period_last_year": "Completed sales calls in the comparable period last year",
     "other_closed_call_count_last_90_days": "Recent other sales calls",
     "other_closed_call_count_same_period_last_year": "Other sales calls in the comparable period last year",
-    "average_call_duration_minutes_last_90_days": "Average length of recent sales calls",
 }
 EXPLANATION_RESPONSE_SCHEMA = {
     "type": "OBJECT",
@@ -52,6 +50,9 @@ EXPLANATION_RESPONSE_SCHEMA = {
 }
 MANUAL_FEEDBACK_SAMPLE_WEIGHT = 0.25
 PREDICTION_OUTCOME_SAMPLE_WEIGHT = 1.0
+TOP_RANKED_EXPLANATION_COUNT = 10
+HIGH_RISK_EXPLANATION_THRESHOLD = 0.99
+EXPLANATION_BATCH_SIZE = 10
 HOLDOUT_MONTHS = 2
 PURGE_MONTHS = 2
 INTEGER_FEATURE_COLUMNS = {
@@ -385,8 +386,6 @@ def _format_explanation_value(feature, value):
         "invoice_amount_same_period_last_year",
     }:
         return f"${value:,.2f}"
-    if feature == "average_call_duration_minutes_last_90_days":
-        return f"{value:,.1f} minutes"
     if feature in {"comparison_window_days", "days_since_last_invoice"}:
         return f"{value:,.0f} days"
     return f"{value:,.0f}"
@@ -482,24 +481,33 @@ def _model_calculation_breakdown(
     }
 
 
-def _apply_generated_explanations(top_ranked_customers, response_text):
+def _customers_requiring_explanations(recommendations):
+    return [
+        customer
+        for customer in recommendations
+        if customer["rank"] <= TOP_RANKED_EXPLANATION_COUNT
+        or customer["estimatedRisk"] >= HIGH_RISK_EXPLANATION_THRESHOLD
+    ]
+
+
+def _apply_generated_explanations(customers, response_text):
     if not response_text or not response_text.strip():
-        raise ValueError("Vertex AI returned empty explanations for the top-ranked accounts.")
+        raise ValueError("Vertex AI returned empty explanations for the selected accounts.")
 
     try:
         response = json.loads(response_text)
     except json.JSONDecodeError as error:
-        raise ValueError("Vertex AI returned invalid JSON for the top-ranked explanations.") from error
+        raise ValueError("Vertex AI returned invalid JSON for the selected account explanations.") from error
 
     accounts = response.get("accounts") if isinstance(response, dict) else None
     if not isinstance(accounts, list):
-        raise ValueError("Vertex AI did not return an explanation list for the top-ranked accounts.")
+        raise ValueError("Vertex AI did not return an explanation list for the selected accounts.")
 
-    expected_ranks = {customer["rank"] for customer in top_ranked_customers}
+    expected_ranks = {customer["rank"] for customer in customers}
     explanations = {}
     for account in accounts:
         if not isinstance(account, dict):
-            raise ValueError("Vertex AI returned an invalid top-ranked account explanation.")
+            raise ValueError("Vertex AI returned an invalid account explanation.")
         rank = account.get("rank")
         explanation = account.get("explanation")
         if (
@@ -510,23 +518,23 @@ def _apply_generated_explanations(top_ranked_customers, response_text):
             or not isinstance(explanation, str)
             or not explanation.strip()
         ):
-            raise ValueError("Vertex AI returned an invalid or duplicate top-ranked explanation.")
+            raise ValueError("Vertex AI returned an invalid or duplicate account explanation.")
         explanations[rank] = explanation.strip()
 
     if set(explanations) != expected_ranks:
-        raise ValueError("Vertex AI did not explain every top-ranked account.")
+        raise ValueError("Vertex AI did not explain every selected account.")
 
-    for customer in top_ranked_customers:
+    for customer in customers:
         customer["aiExplanation"] = explanations[customer["rank"]]
 
 
-def generate_top_ranked_explanations(
-    top_ranked_customers,
+def generate_ranked_account_explanations(
+    customers,
     project_id,
     location,
     model_name,
 ):
-    if not top_ranked_customers:
+    if not customers:
         return
     if not project_id or not location or not model_name:
         raise ValueError("Vertex AI explanation configuration is incomplete.")
@@ -547,21 +555,6 @@ def generate_top_ranked_explanations(
         "for future training, not verified outcomes or proof an account is safe. "
         "Return exactly one explanation for every supplied rank."
     )
-    evidence = {
-        "rankingRules": [
-            "Accounts with invoice history in the comparable period last year rank first.",
-            "Within each group, higher estimated chance of no invoice in the next 90 days ranks first.",
-            "When the other ranking values tie, the smaller customer number ranks first.",
-            "Sales Admin reviews do not affect this ranking; they are low-weight guidance for future training, not verified outcomes.",
-        ],
-        "formula": {
-            "score": "starting score + sum(standardized input * model weight)",
-            "estimatedChance": "1 / (1 + e^(-score))",
-            "contributionMeaning": "Each contribution is part of the score (log-odds), not a percentage-point change in chance.",
-        },
-        "accounts": top_ranked_customers,
-    }
-
     config = types.GenerateContentConfig(
         system_instruction=system_instruction,
         response_mime_type="application/json",
@@ -574,13 +567,28 @@ def generate_top_ranked_explanations(
         project=project_id,
         location=location,
     ) as client:
-        response = client.models.generate_content(
-            model=model_name,
-            contents=json.dumps(evidence, allow_nan=False),
-            config=config,
-        )
-
-    _apply_generated_explanations(top_ranked_customers, response.text)
+        for start in range(0, len(customers), EXPLANATION_BATCH_SIZE):
+            batch = customers[start : start + EXPLANATION_BATCH_SIZE]
+            evidence = {
+                "rankingRules": [
+                    "Accounts with invoice history in the comparable period last year rank first.",
+                    "Within each group, higher estimated chance of no invoice in the next 90 days ranks first.",
+                    "When the other ranking values tie, the smaller customer number ranks first.",
+                    "Sales Admin reviews do not affect this ranking; they are low-weight guidance for future training, not verified outcomes.",
+                ],
+                "formula": {
+                    "score": "starting score + sum(standardized input * model weight)",
+                    "estimatedChance": "1 / (1 + e^(-score))",
+                    "contributionMeaning": "Each contribution is part of the score (log-odds), not a percentage-point change in chance.",
+                },
+                "accounts": batch,
+            }
+            response = client.models.generate_content(
+                model=model_name,
+                contents=json.dumps(evidence, allow_nan=False),
+                config=config,
+            )
+            _apply_generated_explanations(batch, response.text)
 
 
 def describe_activity_signals(customer):
@@ -901,21 +909,26 @@ def main():
     scoring_customers_by_number = {
         customer["customer_number"]: customer for customer in customers
     }
-    top_ranked_customers = []
-    for customer in recommendations[:10]:
-        explained_customer = dict(customer)
+    customers_for_explanation = [
+        dict(customer)
+        for customer in _customers_requiring_explanations(recommendations)
+    ]
+    for customer in customers_for_explanation:
         scoring_customer = scoring_customers_by_number[customer["customerNumber"]]
-        explained_customer.update(
+        customer.update(
             _explain_prediction(model, scoring_customer["features"])
         )
-        top_ranked_customers.append(explained_customer)
-    generate_top_ranked_explanations(
-        top_ranked_customers,
+    generate_ranked_account_explanations(
+        customers_for_explanation,
         project_id,
         os.environ.get("GOOGLE_CLOUD_LOCATION", "us"),
         os.environ.get("OPPORTUNITY_EXPLANATION_MODEL", "gemini-3.8-flash"),
     )
-    print(f"Generated AI explanations for {len(top_ranked_customers)} top-ranked accounts.")
+    print(
+        f"Generated AI explanations for {len(customers_for_explanation)} accounts "
+        f"(top {TOP_RANKED_EXPLANATION_COUNT} and estimated risk >= "
+        f"{HIGH_RISK_EXPLANATION_THRESHOLD:.0%})."
+    )
     snapshot_time = max(
         (customer["snapshot_time"] for customer in customers),
         default=datetime.now(timezone.utc),
@@ -1003,7 +1016,7 @@ def main():
         "currentPeriodStart": current_period_start.isoformat(),
         "priorYearPeriodStart": prior_year_period_start.isoformat(),
         "priorYearPeriodEnd": prior_year_period_end.isoformat(),
-        "topRankedCustomers": top_ranked_customers,
+        "topRankedCustomers": customers_for_explanation,
         "riskCustomers": recommendations,
         "folds": [fold],
         "featureColumns": list(FEATURE_COLUMNS),

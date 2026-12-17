@@ -335,6 +335,7 @@ internal sealed class FirestoreOpportunityDataExporter(
                 average_call_duration_minutes_last_90_days,
                 estimated_risk,
                 outcome_at_risk_90d,
+                resolved_by_run_id,
                 ROW_NUMBER() OVER (
                   PARTITION BY prediction_id
                   ORDER BY recorded_at DESC
@@ -361,6 +362,7 @@ internal sealed class FirestoreOpportunityDataExporter(
             FROM latest_predictions
             WHERE row_number = 1
               AND outcome_at_risk_90d IS NULL
+              AND resolved_by_run_id IS NULL
               AND snapshot_time < @snapshotTime
             """;
         var rows = await bigQuery.ExecuteQueryAsync(
@@ -578,7 +580,12 @@ internal sealed class FirestoreOpportunityDataExporter(
                 prediction.OtherClosedCallCountSamePeriodLastYear.ToString(CultureInfo.InvariantCulture),
                 prediction.AverageCallDurationMinutesLast90Days?.ToString("0.###", CultureInfo.InvariantCulture) ?? NullMarker,
                 prediction.EstimatedRisk.ToString("0.################", CultureInfo.InvariantCulture),
-                outcome.AtRisk90d ? "true" : "false",
+                outcome.AtRisk90d switch
+                {
+                    true => "true",
+                    false => "false",
+                    null => NullMarker
+                },
                 FormatTimestamp(outcome.RecordedAt),
                 outcome.ResolvedByRunId
             };

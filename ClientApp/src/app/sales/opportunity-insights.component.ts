@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, Input, OnDestroy, OnInit, inject } from '@angular/core';
+import { Component, HostListener, Input, OnDestroy, OnInit, inject } from '@angular/core';
 import {
   OpportunityExportStatus,
   RetentionRiskCustomer,
@@ -33,6 +33,7 @@ export class OpportunityInsightsComponent implements OnInit, OnDestroy {
   loadingTrainingStatus = false;
   trainingError = '';
   awaitingExportForRanking = false;
+  showTrainingConfirmation = false;
   readonly savingNotRiskyFeedback = new Set<string>();
   readonly savedNotRiskyFeedback = new Set<string>();
   readonly notRiskyFeedbackErrors = new Map<string, string>();
@@ -65,6 +66,34 @@ export class OpportunityInsightsComponent implements OnInit, OnDestroy {
   ngOnDestroy() {
     this.clearExportPoll();
     this.clearTrainingPoll();
+  }
+
+  get isGenerationInProgress(): boolean {
+    return this.startingExport ||
+      this.awaitingExportForRanking ||
+      this.startingTraining ||
+      (this.loadingTrainingStatus && Boolean(this.trainingJobName)) ||
+      Boolean(this.trainingStatus && !this.trainingStatus.isDone);
+  }
+
+  requestRetentionTraining() {
+    if (this.isGenerationInProgress) return;
+    this.showTrainingConfirmation = true;
+  }
+
+  confirmRetentionTraining() {
+    if (!this.showTrainingConfirmation || this.isGenerationInProgress) return;
+    this.showTrainingConfirmation = false;
+    this.startRetentionTraining();
+  }
+
+  closeTrainingConfirmation() {
+    this.showTrainingConfirmation = false;
+  }
+
+  @HostListener('document:keydown.escape')
+  onEscapeKey() {
+    this.closeTrainingConfirmation();
   }
 
   private startExportForRanking() {
@@ -133,9 +162,8 @@ export class OpportunityInsightsComponent implements OnInit, OnDestroy {
     });
   }
 
-  startRetentionTraining() {
-    if (this.startingTraining || this.startingExport || this.awaitingExportForRanking ||
-        this.trainingStatus && !this.trainingStatus.isDone) return;
+  private startRetentionTraining() {
+    if (this.isGenerationInProgress) return;
 
     this.clearTrainingPoll();
     this.trainingJobName = '';

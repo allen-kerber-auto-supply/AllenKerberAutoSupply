@@ -9,6 +9,7 @@ from train import (
     MANUAL_FEEDBACK_SAMPLE_WEIGHT,
     PREDICTION_OUTCOME_SAMPLE_WEIGHT,
     _apply_generated_explanations,
+    _customers_requiring_explanations,
     _fit_training_model,
     _model_calculation_breakdown,
     _model_explanation_factors,
@@ -177,6 +178,7 @@ class RetentionScoringTests(unittest.TestCase):
             "cutoff_date": datetime(2026, 12, 1, tzinfo=timezone.utc),
             "customer_number": 41,
             "at_risk_90d": False,
+            "average_call_duration_minutes_last_90_days": 480,
             **{column: 1 for column in FEATURE_COLUMNS},
         }
 
@@ -185,6 +187,10 @@ class RetentionScoringTests(unittest.TestCase):
         self.assertEqual(41, example["customer_number"])
         self.assertFalse(example["label"])
         self.assertEqual([1.0] * len(FEATURE_COLUMNS), example["features"])
+        self.assertNotIn(
+            "average_call_duration_minutes_last_90_days",
+            FEATURE_COLUMNS,
+        )
 
     def test_prediction_outcome_rows_use_the_observed_90_day_label(self):
         row = {
@@ -288,6 +294,19 @@ class RetentionScoringTests(unittest.TestCase):
             breakdown["factors"][days_since_invoice]["contribution"],
         )
 
+    def test_ai_explanations_include_top_ten_and_all_accounts_at_or_above_99_percent(self):
+        recommendations = [
+            {"rank": 1, "estimatedRisk": 0.1},
+            {"rank": 10, "estimatedRisk": 0.2},
+            {"rank": 11, "estimatedRisk": 0.9899},
+            {"rank": 12, "estimatedRisk": 0.99},
+            {"rank": 13, "estimatedRisk": 0.999},
+        ]
+
+        selected = _customers_requiring_explanations(recommendations)
+
+        self.assertEqual([1, 10, 12, 13], [customer["rank"] for customer in selected])
+
     def test_ai_explanations_are_attached_to_the_matching_rank(self):
         customers = [{"rank": 1}, {"rank": 2}]
         response = json.dumps(
@@ -307,7 +326,7 @@ class RetentionScoringTests(unittest.TestCase):
     def test_ai_explanations_reject_a_missing_rank(self):
         customers = [{"rank": 1}, {"rank": 2}]
 
-        with self.assertRaisesRegex(ValueError, "every top-ranked account"):
+        with self.assertRaisesRegex(ValueError, "every selected account"):
             _apply_generated_explanations(
                 customers,
                 json.dumps({"accounts": [{"rank": 1, "explanation": "Only one."}]}),
@@ -401,7 +420,6 @@ class RetentionScoringTests(unittest.TestCase):
             "completed_call_count_same_period_last_year": prior_calls,
             "other_closed_call_count_last_90_days": 0,
             "other_closed_call_count_same_period_last_year": 0,
-            "average_call_duration_minutes_last_90_days": 15,
         }
         return {
             "customer_number": number,

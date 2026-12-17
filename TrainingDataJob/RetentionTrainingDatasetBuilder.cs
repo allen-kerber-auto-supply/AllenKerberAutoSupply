@@ -4,6 +4,9 @@ internal sealed class RetentionTrainingDatasetBuilder
 {
     private const int FeatureWindowDays = 90;
     private const int LabelWindowDays = 90;
+    private const int ActivityPeriodMonths = 3;
+    private const int ActivityPeriodsInYear = 4;
+    private const int RequiredActivePeriods = 3;
 
     public IReadOnlyList<RetentionTrainingExample> Build(
         IReadOnlyCollection<RetentionInvoiceEvent> invoices,
@@ -51,7 +54,7 @@ internal sealed class RetentionTrainingDatasetBuilder
                 var samePeriodLastYearInvoiceWindow = history.GetWindow(
                     samePeriodLastYearStart,
                     samePeriodLastYearEnd);
-                if (history.GetWindow(cutoff.AddYears(-1), cutoff).Count == 0)
+                if (!IsRegularCustomer(history, cutoff))
                     continue;
 
                 var lastInvoiceDate = history.GetLastInvoiceDate(cutoff);
@@ -130,7 +133,7 @@ internal sealed class RetentionTrainingDatasetBuilder
             var samePeriodLastYearInvoiceWindow = history.GetWindow(
                 priorYearPeriodStart,
                 priorYearPeriodEnd);
-            if (history.GetWindow(snapshotTime.AddYears(-1), snapshotTime).Count == 0)
+            if (!IsRegularCustomer(history, snapshotTime))
                 continue;
 
             var lastInvoiceDate = history.GetLastInvoiceDate(snapshotTime);
@@ -173,6 +176,20 @@ internal sealed class RetentionTrainingDatasetBuilder
             .ToArray();
     }
 
+    private static bool IsRegularCustomer(InvoiceHistory history, DateTimeOffset cutoff)
+    {
+        var activePeriods = 0;
+        for (var period = 0; period < ActivityPeriodsInYear; period++)
+        {
+            var periodEnd = cutoff.AddMonths(-period * ActivityPeriodMonths);
+            var periodStart = periodEnd.AddMonths(-ActivityPeriodMonths);
+            if (history.GetWindow(periodStart, periodEnd).Count > 0)
+                activePeriods++;
+        }
+
+        return activePeriods >= RequiredActivePeriods;
+    }
+
     public IReadOnlyList<RetentionModelPredictionOutcome> ResolveMaturedPredictionOutcomes(
         IReadOnlyCollection<RetentionModelPrediction> predictions,
         IReadOnlyCollection<RetentionInvoiceEvent> invoices,
@@ -189,15 +206,22 @@ internal sealed class RetentionTrainingDatasetBuilder
         return predictions
             .Select(prediction =>
             {
+                if (!invoicesByCustomer.TryGetValue(prediction.CustomerNumber, out var history) ||
+                    !IsRegularCustomer(history, prediction.SnapshotTime))
+                {
+                    return new RetentionModelPredictionOutcome(
+                        prediction,
+                        null,
+                        observedThrough,
+                        resolvedByRunId);
+                }
+
                 var labelWindowEnd = prediction.SnapshotTime.AddDays(LabelWindowDays);
                 var observedWindowEnd = observedThrough < labelWindowEnd
                     ? observedThrough
                     : labelWindowEnd;
-                var hadInvoice = invoicesByCustomer.TryGetValue(
-                                     prediction.CustomerNumber,
-                                     out var history)
-                                 && observedWindowEnd > prediction.SnapshotTime
-                                 && history.HasInvoiceAfter(prediction.SnapshotTime, observedWindowEnd);
+                var hadInvoice = observedWindowEnd > prediction.SnapshotTime &&
+                                 history.HasInvoiceAfter(prediction.SnapshotTime, observedWindowEnd);
                 var noInvoiceWindowComplete =
                     labelWindowEnd <= observedThrough && invoiceHistoryIsComplete;
                 return hadInvoice || noInvoiceWindowComplete
@@ -395,6 +419,6 @@ internal sealed record RetentionModelPrediction(
 
 internal sealed record RetentionModelPredictionOutcome(
     RetentionModelPrediction Prediction,
-    bool AtRisk90d,
+    bool? AtRisk90d,
     DateTimeOffset RecordedAt,
     string ResolvedByRunId);
