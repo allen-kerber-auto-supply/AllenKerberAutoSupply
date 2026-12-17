@@ -1,6 +1,16 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { AccountSummary, PagedSalesCalls, SalesCall, SalesCustomer } from '../shared/models';
+import {
+  AccountSummary,
+  NotRiskyFeedbackRequest,
+  OpportunityExportAccepted,
+  OpportunityExportStatus,
+  PagedSalesCalls,
+  RetentionTrainingAccepted,
+  RetentionTrainingStatus,
+  SalesCall,
+  SalesCustomer
+} from '../shared/models';
 
 @Injectable({ providedIn: 'root' })
 export class SalesService {
@@ -44,6 +54,30 @@ export class SalesService {
 
   getAccountSummaries(params: Record<string, string> = {}) {
     return this.http.get<AccountSummary[]>('/api/sales/calls/summary-by-account', { params });
+  }
+
+  startOpportunityExport() {
+    return this.http.post<OpportunityExportAccepted>('/api/opportunities/exports', {});
+  }
+
+  getOpportunityExportStatus(operationName: string) {
+    return this.http.get<OpportunityExportStatus>('/api/opportunities/exports/status', {
+      params: { operationName }
+    });
+  }
+
+  startRetentionTraining() {
+    return this.http.post<RetentionTrainingAccepted>('/api/opportunities/trainings', {});
+  }
+
+  getRetentionTrainingStatus(jobName: string) {
+    return this.http.get<RetentionTrainingStatus>('/api/opportunities/trainings/status', {
+      params: { jobName }
+    });
+  }
+
+  recordNotRiskyFeedback(request: NotRiskyFeedbackRequest) {
+    return this.http.post<void>('/api/opportunities/feedback/not-risky', request);
   }
 
   addRep(repName: string, repEmail: string) {

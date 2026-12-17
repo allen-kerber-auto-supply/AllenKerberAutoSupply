@@ -18,6 +18,7 @@ import { ScheduledCallsComponent } from './sales/scheduled-calls.component';
 import { CallDetailsComponent } from './sales/call-details.component';
 import { SalesHistoryComponent } from './sales/sales-history.component';
 import { SalesAdminComponent } from './sales/sales-admin.component';
+import { OpportunityInsightsComponent } from './sales/opportunity-insights.component';
 import { CallEditModalsComponent } from './sales/call-edit-modals.component';
 import { NewCallComponent } from './sales/new-call.component';
 import { UserAdminComponent } from './admin/user-admin.component';
@@ -41,7 +42,7 @@ import {
 function toDateInputValue(date: Date): string { return date.toISOString().slice(0, 10); }
 
 @Component({
-  selector: 'app-root', standalone: true, imports: [CommonModule, LoginComponent, PasswordChangeComponent, AccessDeniedComponent, WorkspaceChooserComponent, InvoiceViewerComponent, InvoiceSearchComponent, InvoiceUploadComponent, InvoiceEmailModalComponent, SalesNavigationComponent, ScheduledCallsComponent, CallDetailsComponent, SalesHistoryComponent, SalesAdminComponent, CallEditModalsComponent, NewCallComponent, UserAdminComponent, CustomerAdminComponent, TrendsComponent, AppHeaderComponent],
+  selector: 'app-root', standalone: true, imports: [CommonModule, LoginComponent, PasswordChangeComponent, AccessDeniedComponent, WorkspaceChooserComponent, InvoiceViewerComponent, InvoiceSearchComponent, InvoiceUploadComponent, InvoiceEmailModalComponent, SalesNavigationComponent, ScheduledCallsComponent, CallDetailsComponent, SalesHistoryComponent, SalesAdminComponent, OpportunityInsightsComponent, CallEditModalsComponent, NewCallComponent, UserAdminComponent, CustomerAdminComponent, TrendsComponent, AppHeaderComponent],
   templateUrl: './app.component.html',
   styleUrl: './app.component.css',
   encapsulation: ViewEncapsulation.None,
@@ -51,7 +52,7 @@ export class AppComponent implements OnInit {
   authenticated = false; denied = location.pathname === '/access-denied'; signingOut = false; name = ''; currentUserEmail = ''; roles: string[] = []; canViewSales = false; canViewInvoices = false; canViewTrends = false; hasDualRoles = false; canManageUsers = false; canManageCustomers = false; mustChangePassword = false; destination: Destination = null; previousWorkspace: Destination = 'choose'; allCustomers: CustomerSummary[] = []; error = ''; emailModalOpen = false; emailGroups: EmailGroup[] = []; sendingEmails = false; emailResults: InvoiceEmailResult[] | null = null; emailError = ''; theme: Theme = this.initialTheme(); users: UserAccount[] = []; loadingUsers = false; usersError = ''; resettingUser: UserAccount | null = null; resetPasswordValue = ''; editingRolesUser: UserAccount | null = null; editingRoles: string[] = []; deletingUser: UserAccount | null = null; adminMessage = ''; adminError = false; roleOptions = ['InvoiceAdmin', 'InvoiceUser', 'CustomerInvoiceUser', 'SalesAdmin', 'SalesUser', 'TrendsUser']; newUser = { displayName: '', email: '', temporaryPassword: this.generateTempPassword(), roles: [] as string[] };
 
   // Sales state
-  salesTab: 'scheduled' | 'new-call' | 'history' | 'admin' = 'scheduled';
+  salesTab: 'scheduled' | 'new-call' | 'history' | 'admin' | 'opportunities' = 'scheduled';
   salesReps: SalesRep[] = [];
   salesCustomers: SalesCustomer[] = [];
   unassignedSalesCustomers: SalesCustomer[] = [];
@@ -415,7 +416,7 @@ export class AppComponent implements OnInit {
     });
   }
 
-  setSalesTab(tab: 'scheduled' | 'new-call' | 'history' | 'admin') {
+  setSalesTab(tab: 'scheduled' | 'new-call' | 'history' | 'admin' | 'opportunities') {
     this.salesTab = tab;
     this.callSuccessMessage = '';
     if (tab === 'scheduled') {

@@ -25,6 +25,9 @@
   <button type="button" [class.active]="activeTab === 'history'" (click)="selectTab('history')">
     <i>📜</i> Call History
   </button>
+  <button type="button" *ngIf="isAdmin" [class.active]="activeTab === 'opportunities'" (click)="selectTab('opportunities')">
+    <i>📈</i> Opportunity Insights
+  </button>
   <button type="button" *ngIf="canViewAdminTab" [class.active]="activeTab === 'admin'" (click)="selectTab('admin')">
     <i>⚙️</i> Reps &amp; Accounts
   </button>

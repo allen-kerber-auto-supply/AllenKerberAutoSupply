@@ -146,6 +146,114 @@ export interface AccountSummary {
   calls?: SalesCall[];
 }
 
+export interface OpportunityExportAccepted {
+  operationName: string;
+}
+
+export interface OpportunityExportStatus {
+  operationName: string;
+  isDone: boolean;
+  state: 'running' | 'succeeded' | 'failed';
+  error?: string;
+}
+
+export interface RetentionTrainingAccepted {
+  jobName: string;
+  artifactUri: string;
+}
+
+export interface NotRiskyFeedbackRequest {
+  customerNumber: number;
+  scoringSnapshotTime: string;
+}
+
+export interface RetentionTrainingFoldMetrics {
+  testCutoffDate: string;
+  trainingExamples: number;
+  testExamples: number;
+  atRiskExamples: number;
+  topDecileCustomerCount: number;
+  topDecileAtRiskCount: number;
+  rocAuc: number | null;
+  averagePrecision: number | null;
+  precisionAtTop10Percent: number;
+  recallAtTop10Percent: number | null;
+  liftAtTop10Percent: number | null;
+  baselinePrecisionAtTop10Percent: number;
+  baselineLiftAtTop10Percent: number | null;
+}
+
+export interface RetentionRiskCustomer {
+  rank: number;
+  customerNumber: number;
+  customerName: string;
+  estimatedRisk?: number;
+  yearOverYearDeclineScore?: number;
+  reviewedNotRisky?: boolean;
+  hasPriorYearBaseline?: boolean;
+  explanationFactors?: RetentionRiskFactor[];
+  calculationBreakdown?: RetentionRiskCalculationBreakdown;
+  aiExplanation?: string;
+  priority: 'high' | 'monitor' | 'lower';
+  daysSinceLastInvoice: number;
+  signals: string[];
+}
+
+export interface RetentionRiskFactor {
+  feature: string;
+  value: string;
+  effect: 'raises' | 'lowers';
+}
+
+export interface RetentionRiskCalculationBreakdown {
+  baseScore: number;
+  linearScore: number;
+  estimatedRisk: number;
+  factors: RetentionRiskCalculationFactor[];
+}
+
+export interface RetentionRiskCalculationFactor {
+  feature: string;
+  actualValue: string;
+  standardizedValue: number;
+  weight: number;
+  contribution: number;
+}
+
+export interface RetentionTrainingMetrics {
+  trainingExamples: number;
+  atRiskExamples: number;
+  atRiskRate: number;
+  modelArtifactUri: string | null;
+  folds: RetentionTrainingFoldMetrics[];
+  modelTrained?: boolean;
+  scoringMethod?: string;
+  scoringMethodDescription?: string | null;
+  evaluationMethod?: string | null;
+  manualFeedbackExamples?: number;
+  customersScored?: number;
+  decliningCustomerCount?: number;
+  highPriorityCustomerCount?: number;
+  monitorCustomerCount?: number;
+  scoringSnapshotTime?: string | null;
+  comparisonWindowDays?: number;
+  currentPeriodStart?: string | null;
+  priorYearPeriodStart?: string | null;
+  priorYearPeriodEnd?: string | null;
+  topRankedCustomers?: RetentionRiskCustomer[];
+  riskCustomers?: RetentionRiskCustomer[];
+}
+
+export interface RetentionTrainingStatus {
+  jobName: string;
+  isDone: boolean;
+  state: 'queued' | 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired' | 'partially_succeeded';
+  error?: string;
+  metrics?: RetentionTrainingMetrics;
+  submittedTime?: string;
+  endTime?: string;
+}
+
 export interface TrendInvoicePoint {
   invoiceDate: string; invoiceNumber: string; amount: number; comparisonPeriod: string;
 }

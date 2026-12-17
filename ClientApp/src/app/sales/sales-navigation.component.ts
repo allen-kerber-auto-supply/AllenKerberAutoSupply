@@ -3,7 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { SalesRep } from '../shared/models';
 
-export type SalesTab = 'scheduled' | 'new-call' | 'history' | 'admin';
+export type SalesTab = 'scheduled' | 'new-call' | 'history' | 'admin' | 'opportunities';
 
 @Component({
   selector: 'app-sales-navigation',

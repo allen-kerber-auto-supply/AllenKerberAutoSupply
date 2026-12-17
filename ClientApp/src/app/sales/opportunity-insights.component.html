@@ -1,0 +1,405 @@
+<section class="opportunity-workspace">
+  <div class="heading opportunity-heading">
+    <div>
+      <p class="eyebrow">Sales Intelligence</p>
+      <h1>Opportunity Insights</h1>
+      <p>Prepare reliable account-level data for future business opportunity analysis.</p>
+    </div>
+    <div class="readiness-pill">
+      <span class="readiness-dot" aria-hidden="true"></span>
+      Data Review
+    </div>
+  </div>
+
+  <section class="card export-card"
+    *ngIf="isAdmin && !trainingStatus?.metrics?.scoringSnapshotTime && status?.state !== 'succeeded'">
+    <div class="export-copy">
+      <p class="eyebrow">Data Pipeline</p>
+      <h2>Prepare a Fresh Data Snapshot</h2>
+      <p>Run the export job to refresh invoice and sales-call features for review.</p>
+      <p class="export-success" role="status" *ngIf="status?.state === 'succeeded'">
+        Export Succeeded
+      </p>
+      <p class="export-error" role="alert" *ngIf="error || status?.error">
+        {{ error || status?.error }}
+      </p>
+    </div>
+
+    <div class="export-actions">
+      <button
+        type="button"
+        class="button primary export-button"
+        [disabled]="startingExport || status?.state === 'running'"
+        (click)="startExport()">
+        <span class="export-spinner" *ngIf="startingExport || status?.state === 'running'" aria-hidden="true"></span>
+        <svg viewBox="0 0 20 20" aria-hidden="true" *ngIf="!startingExport && status?.state !== 'running'">
+          <path d="M6.5 4.7a1 1 0 0 1 1.5-.86l8.1 5a1.35 1.35 0 0 1 0 2.3l-8.1 5a1 1 0 0 1-1.5-.86V4.7Z" />
+        </svg>
+        <span>{{ startingExport ? 'Starting…' : status?.state === 'running' ? 'Export Running…' : 'Run Export Data' }}</span>
+      </button>
+    </div>
+  </section>
+
+  <ng-template #rankingDetails>
+    <details class="training-evaluation" *ngIf="trainingStatus?.metrics as metrics">
+      <summary>
+        <span>Ranking Details</span>
+        <span class="training-evaluation-preview">
+          {{ metrics.trainingExamples | number }} past customer records used
+          <span *ngIf="metrics.manualFeedbackExamples">
+            · {{ metrics.manualFeedbackExamples | number }} reviewed corrections
+          </span>
+        </span>
+      </summary>
+      <div class="training-evaluation-content">
+        <div class="training-metrics">
+          <ng-container *ngIf="metrics.modelTrained === false; else legacyModelMetrics">
+            <div class="training-metric">
+              <span>Accounts Compared</span>
+              <strong>{{ metrics.customersScored || 0 | number }}</strong>
+              <small>Accounts with invoice activity in the past 12 months</small>
+            </div>
+            <div class="training-metric">
+              <span>Accounts With a Decline</span>
+              <strong>{{ metrics.decliningCustomerCount || 0 | number }}</strong>
+              <small>Invoice count or amount was lower than the comparison period</small>
+            </div>
+            <div class="training-metric">
+              <span>Comparison Coverage</span>
+              <strong>{{ metrics.comparisonWindowDays || 0 }} days</strong>
+              <small>Shared date range available in both years</small>
+            </div>
+          </ng-container>
+          <ng-template #legacyModelMetrics>
+            <div class="training-metric">
+              <span>Past Customer Records Used</span>
+              <strong>{{ metrics.trainingExamples | number }}</strong>
+              <small>Historical activity used to identify buying patterns</small>
+            </div>
+            <div class="training-metric">
+              <span>Historical Checks With No Invoice</span>
+              <strong>{{ metrics.atRiskExamples | number }} ({{ metrics.atRiskRate | percent:'1.0-1' }})</strong>
+              <small>No invoice was recorded in the 90 days after these checks</small>
+            </div>
+            <div class="training-metric">
+              <span>Customers Included in This Ranking</span>
+              <strong>{{ metrics.customersScored === undefined || metrics.customersScored === null ? 'Not available' : (metrics.customersScored | number) }}</strong>
+              <small>Customers with invoice activity in the past year</small>
+            </div>
+          </ng-template>
+        </div>
+
+        <p class="metrics-explainer" *ngIf="metrics.modelTrained !== false && metrics.evaluationMethod">
+          We learned from earlier customer activity and checked those patterns against what customers did later.
+          We left out overlapping time periods so the same future invoice activity was not counted twice.
+          <span *ngIf="metrics.manualFeedbackExamples">
+            The current ranking also uses {{ metrics.manualFeedbackExamples | number }} Sales-reviewed accounts,
+            which were kept separate from that historical check.
+          </span>
+        </p>
+
+        <div class="training-folds" *ngIf="metrics.modelTrained !== false && metrics.folds?.length">
+          <h3>How the ranking held up against later customer activity</h3>
+          <p class="metrics-explainer">
+            We checked earlier rankings against what customers did later. The highest-priority 10% shows
+            how often those customers then went 90 days without an invoice. The comparison shows how that
+            result compares with all customers and with a simple ranking based on invoice declines.
+          </p>
+        </div>
+
+        <div class="top-ranked-explanations" *ngIf="metrics.topRankedCustomers?.length">
+          <h3>Why these customers ranked in the top 10</h3>
+          <p class="metrics-explainer">
+            These explanations were generated during training from each account’s invoice and sales-call history.
+            Expand “Show score calculation” to see the model’s exact inputs and formula.
+          </p>
+          <article class="ranked-explanation" *ngFor="let customer of metrics.topRankedCustomers">
+            <div class="ranked-explanation-heading">
+              <span class="rank-label">Rank {{ customer.rank }}</span>
+              <div>
+                <strong>{{ customer.customerName }}</strong>
+                <small>Account #{{ customer.customerNumber }}</small>
+              </div>
+              <span class="ranked-risk" *ngIf="customer.estimatedRisk !== undefined">
+                {{ customer.estimatedRisk | percent:'1.0-1' }} estimated 90-day inactivity risk
+              </span>
+            </div>
+            <p class="ai-explanation">
+              {{ customer.aiExplanation || 'An AI explanation was not saved for this training run. Start a new training run to generate one.' }}
+            </p>
+            <details class="calculation-details" *ngIf="customer.calculationBreakdown as calculation">
+              <summary>Show score calculation</summary>
+              <p class="metrics-explainer">
+                Linear score = starting score + Σ (standardized input × model weight).
+                Estimated risk = 1 ÷ (1 + e<sup>−linear score</sup>). A positive contribution raises the estimated chance
+                of going 90 days without an invoice; a negative contribution lowers it. Contributions are score points,
+                not percentage points.
+              </p>
+              <div class="calculation-summary">
+                <span>Starting score <strong>{{ calculation.baseScore | number:'1.3-3' }}</strong></span>
+                <span>Final score <strong>{{ calculation.linearScore | number:'1.3-3' }}</strong></span>
+                <span>Estimated chance <strong>{{ calculation.estimatedRisk | percent:'1.0-1' }}</strong></span>
+              </div>
+              <div class="calculation-table-scroll">
+                <table class="calculation-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Business signal</th>
+                      <th scope="col">Account’s value</th>
+                      <th scope="col">Standardized input</th>
+                      <th scope="col">Model weight</th>
+                      <th scope="col">Score contribution</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr *ngFor="let factor of calculation.factors">
+                      <th scope="row">{{ factor.feature }}</th>
+                      <td>{{ factor.actualValue }}</td>
+                      <td>{{ factor.standardizedValue | number:'1.3-3' }}</td>
+                      <td>{{ factor.weight | number:'1.3-3' }}</td>
+                      <td>{{ factor.contribution | number:'1.3-3' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          </article>
+        </div>
+      </div>
+    </details>
+  </ng-template>
+
+  <ng-template #trainingPanel>
+    <section class="card training-card" *ngIf="isAdmin">
+    <div class="training-heading">
+      <div>
+        <p class="eyebrow">Vertex AI Batch Scoring</p>
+        <h2>Generate a Year-Over-Year Ranking</h2>
+        <p>Fit on all labeled history, then rank accounts by estimated 90-day inactivity risk and show year-over-year declines.</p>
+      </div>
+    </div>
+
+    <div class="training-actions">
+      <button
+        type="button"
+        class="button primary"
+        *ngIf="!awaitingExportForRanking"
+        [disabled]="startingTraining || trainingStatus && !trainingStatus.isDone || status?.state === 'running'"
+        (click)="startRetentionTraining()">
+        <span class="training-spinner" *ngIf="startingTraining" aria-hidden="true"></span>
+        <span>{{ startingTraining ? 'Starting…' : trainingStatus && !trainingStatus.isDone ? 'Training…' : trainingStatus?.isDone ? 'Generate again' : 'Generate Rankings' }}</span>
+      </button>
+      <div
+        class="training-run-status"
+        *ngIf="trainingStatus"
+        [class.is-running]="!trainingStatus.isDone"
+        [class.is-succeeded]="trainingStatus.state === 'succeeded'"
+        [class.is-failed]="trainingStatus.state === 'failed' || trainingStatus.state === 'cancelled'"
+        role="status"
+        aria-live="polite">
+        <span class="training-run-state">
+          <span class="weightlifter-animation" *ngIf="!trainingStatus.isDone" aria-hidden="true">
+            <svg viewBox="0 0 48 48" fill="none">
+              <g class="weightlifter-bar">
+                <path d="M9 12h30M11 8v8M15 6v12M33 6v12M37 8v8" />
+              </g>
+              <circle cx="24" cy="17" r="3" />
+              <path d="M24 20v12m0 0-5 12m5-12 5 12" />
+              <g class="weightlifter-arms">
+                <path d="m23 23-7-5v-6m9 11 7-5v-6" />
+              </g>
+            </svg>
+          </span>
+          {{ trainingStatus.state | titlecase }}
+        </span>
+        <code>Job {{ trainingStatus.jobName.split('/').pop() }}</code>
+        <span *ngIf="trainingStatus.submittedTime">Submitted {{ trainingStatus.submittedTime | date:'medium' }}</span>
+        <span *ngIf="trainingStatus.endTime">Finished {{ trainingStatus.endTime | date:'medium' }}</span>
+      </div>
+    </div>
+
+    <p class="training-note">
+      Scores are for internal prioritization only; they do not prove a customer is leaving and do not
+      automatically trigger outreach. Vertex AI and Cloud Storage usage may incur charges.
+    </p>
+    </section>
+  </ng-template>
+
+  <ng-template #currentRanking>
+    <section class="customer-risk-card" *ngIf="trainingStatus?.metrics as metrics">
+      <ng-container *ngIf="metrics.customersScored !== undefined && metrics.customersScored !== null; else scoresUnavailable">
+        <div class="risk-list-heading">
+          <div>
+            <p class="eyebrow">Current Account Ranking</p>
+            <h3>Customer Risk and Year-Over-Year Activity</h3>
+            <div class="snapshot-refresh-row" *ngIf="metrics.scoringSnapshotTime">
+              <p>Snapshot {{ metrics.scoringSnapshotTime | date:'medium' }}</p>
+              <button
+                type="button"
+                class="button secondary refresh-button snapshot-refresh-button"
+                [disabled]="startingExport || status?.state === 'running'"
+                (click)="refreshSnapshot()">
+                <svg viewBox="0 0 24 24" aria-hidden="true"
+                  [class.is-loading]="startingExport || status?.state === 'running'">
+                  <path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4" />
+                </svg>
+                <span>{{ startingExport || status?.state === 'running' ? 'Refreshing…' : 'Refresh Data' }}</span>
+              </button>
+            </div>
+            <p class="snapshot-export-error" role="alert"
+              *ngIf="metrics.scoringSnapshotTime && (error || status?.error)">
+              {{ error || status?.error }}
+            </p>
+            <p *ngIf="metrics.currentPeriodStart && metrics.priorYearPeriodStart && metrics.priorYearPeriodEnd">
+              Comparing {{ metrics.currentPeriodStart | date:'MM/dd/yyyy' }}–{{ metrics.scoringSnapshotTime | date:'MM/dd/yyyy' }}
+              with {{ metrics.priorYearPeriodStart | date:'MM/dd/yyyy' }}–{{ metrics.priorYearPeriodEnd | date:'MM/dd/yyyy' }}
+              ({{ metrics.comparisonWindowDays || 0 }} shared days)
+            </p>
+          </div>
+          <span class="scored-count">{{ metrics.customersScored | number }} Customers Scored</span>
+        </div>
+
+        <div class="risk-summary">
+          <div class="risk-summary-item high">
+            <span>High Priority · top 10%</span>
+            <strong>{{ metrics.highPriorityCustomerCount || 0 }}</strong>
+          </div>
+          <div class="risk-summary-item monitor">
+            <span>Monitor · Next 20%</span>
+            <strong>{{ metrics.monitorCustomerCount || 0 }}</strong>
+          </div>
+        </div>
+
+        <ng-container *ngTemplateOutlet="rankingDetails"></ng-container>
+
+        <div class="risk-list-toolbar" *ngIf="metrics.riskCustomers?.length">
+          <h4 class="risk-list-title">
+            {{ showAllRiskCustomers ? 'All Scored Accounts' : 'High-Priority and Monitor Accounts' }}
+          </h4>
+          <button type="button" class="button secondary" (click)="showAllRiskCustomers = !showAllRiskCustomers">
+            {{ showAllRiskCustomers ? 'Show Priority Accounts' : 'Show All Scored Accounts' }}
+          </button>
+        </div>
+
+        <div class="customer-table-scroll" *ngIf="displayedRiskCustomers.length; else noPriorityAccounts">
+          <table class="customer-risk-table">
+            <thead>
+              <tr>
+                <th scope="col">Priority</th>
+                <th scope="col">Customer</th>
+                <th scope="col" *ngIf="metrics.modelTrained !== false">Estimated 90-day Inactivity</th>
+                <th scope="col">Year-Over-Year Invoice Decline</th>
+                <th scope="col">Days Since Last Invoice</th>
+                <th scope="col">Observed Signals</th>
+                <th scope="col" *ngIf="metrics.modelTrained !== false && metrics.scoringSnapshotTime">Feedback</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let customer of displayedRiskCustomers">
+                <td>
+                  <span
+                    class="priority-pill"
+                    [class.priority-high]="customer.priority === 'high'"
+                    [class.priority-monitor]="customer.priority === 'monitor'"
+                    [class.priority-lower]="customer.priority === 'lower' && !customer.reviewedNotRisky"
+                    [class.priority-reviewed]="customer.reviewedNotRisky">
+                    {{
+                      customer.reviewedNotRisky
+                        ? 'Not Risky'
+                        : customer.priority === 'high'
+                          ? 'High'
+                          : customer.priority === 'monitor'
+                            ? 'Monitor'
+                            : 'Lower'
+                    }}
+                  </span>
+                </td>
+                <td>
+                  <strong>{{ customer.customerName }}</strong>
+                  <small>Account #{{ customer.customerNumber }} · Rank {{ customer.rank }}</small>
+                </td>
+                <td class="risk-score" *ngIf="metrics.modelTrained !== false">
+                  {{ customer.estimatedRisk | percent:'1.0-1' }}
+                </td>
+                <td class="risk-score">
+                  <span *ngIf="customer.yearOverYearDeclineScore !== undefined; else noDeclineScore">
+                    {{ customer.yearOverYearDeclineScore | percent:'1.0-1' }}
+                  </span>
+                  <ng-template #noDeclineScore>Not Available</ng-template>
+                </td>
+                <td>{{ customer.daysSinceLastInvoice }}</td>
+                <td>
+                  <ul class="signal-list">
+                    <li *ngFor="let signal of customer.signals">{{ signal }}</li>
+                  </ul>
+                </td>
+                <td
+                  class="customer-feedback"
+                  *ngIf="metrics.modelTrained !== false && metrics.scoringSnapshotTime">
+                  <button
+                    type="button"
+                    class="button secondary not-risky-button"
+                    [disabled]="customer.reviewedNotRisky || savingNotRiskyFeedback.has(feedbackKey(customer.customerNumber, metrics.scoringSnapshotTime)) || savedNotRiskyFeedback.has(feedbackKey(customer.customerNumber, metrics.scoringSnapshotTime))"
+                    (click)="recordNotRiskyFeedback(customer.customerNumber, metrics.scoringSnapshotTime)">
+                    {{
+                      customer.reviewedNotRisky
+                        ? 'Saved'
+                        : savingNotRiskyFeedback.has(feedbackKey(customer.customerNumber, metrics.scoringSnapshotTime))
+                        ? 'Saving…'
+                        : savedNotRiskyFeedback.has(feedbackKey(customer.customerNumber, metrics.scoringSnapshotTime))
+                          ? 'Saved'
+                          : 'Not Risky'
+                    }}
+                  </button>
+                  <small
+                    class="feedback-saved"
+                    *ngIf="customer.reviewedNotRisky || savedNotRiskyFeedback.has(feedbackKey(customer.customerNumber, metrics.scoringSnapshotTime))">
+                    {{ customer.reviewedNotRisky ? 'Applied to this ranking' : 'Added to next training run' }}
+                  </small>
+                  <small class="feedback-error" role="alert" *ngIf="notRiskyFeedbackErrors.get(feedbackKey(customer.customerNumber, metrics.scoringSnapshotTime)) as feedbackError">
+                    {{ feedbackError }}
+                  </small>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <ng-template #noPriorityAccounts>
+          <p class="empty-risk-list">No accounts met the trailing-12-month invoice activity requirement.</p>
+        </ng-template>
+
+        <p class="risk-ranking-note">
+          <span *ngIf="metrics.modelTrained === false">
+            The decline score is the largest percentage drop in invoice count or spend. It is not an
+            ML probability or a prediction of churn. Priority bands rank accounts with a decline first.
+          </span>
+          <span *ngIf="metrics.modelTrained !== false">
+            Estimated risk is the model's probability of no invoice in the 90 days after scoring.
+            Accounts marked not risky by Sales Admin rank below all unreviewed accounts. Otherwise,
+            accounts with a prior-year invoice baseline rank before accounts without one; within each
+            group, higher estimated risk ranks first. Reviews are kept for future training runs.
+            A purged time-based holdout checks performance on later periods, but the available history
+            is limited and probabilities are not guaranteed to be calibrated. Priority bands are relative ranks, not fixed
+            probability cutoffs. Review the activity signals and customer context before taking action.
+          </span>
+        </p>
+      </ng-container>
+      <ng-template #scoresUnavailable>
+        <p class="empty-risk-list">
+          This run has historical results but no current customer scores. Its metrics artifact did not
+          include the current-scoring fields, which usually means Vertex AI ran an older training image
+          or this page is showing an older run. Publish the updated training image, then start a new
+          training run. A fresh export alone does not update the training image.
+        </p>
+      </ng-template>
+    </section>
+  </ng-template>
+
+  <ng-container *ngIf="isAdmin">
+    <ng-container *ngTemplateOutlet="currentRanking"></ng-container>
+  </ng-container>
+  <ng-container *ngTemplateOutlet="trainingPanel"></ng-container>
+
+  <p class="error-message" *ngIf="trainingError" role="alert">{{ trainingError }}</p>
+</section>

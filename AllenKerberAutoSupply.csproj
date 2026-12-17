@@ -10,11 +10,15 @@
     <SpaProxyLaunchCommand>npm.cmd start</SpaProxyLaunchCommand>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="TrainingDataJob\**\*.cs" />
+    <Compile Remove="TrainingDataJob.Tests\**\*.cs" />
     <PackageReference Include="ExcelDataReader.DataSet" Version="3.7.0" />
+    <PackageReference Include="Google.Cloud.AIPlatform.V1" Version="3.78.0" />
+    <PackageReference Include="Google.Cloud.BigQuery.V2" Version="3.12.0" />
     <PackageReference Include="Google.Cloud.Firestore" Version="3.10.0" />
+    <PackageReference Include="Google.Cloud.Run.V2" Version="2.21.0" />
     <PackageReference Include="Google.Cloud.SecretManager.V1" Version="2.7.0" />
     <PackageReference Include="Google.Cloud.Storage.V1" Version="4.10.0" />
-    <PackageReference Include="Google.GenAI" Version="1.24.0" />
     <PackageReference Include="Microsoft.AspNetCore.SpaServices.Extensions" Version="11.0.0" />
     <PackageReference Include="PdfSharpCore" Version="1.3.67" />
     <PackageReference Include="Resend" Version="0.15.0" />

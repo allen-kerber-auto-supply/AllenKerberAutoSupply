@@ -4,6 +4,8 @@ using AllenKerberAutoSupply.Options;
 using AllenKerberAutoSupply.Models;
 using AllenKerberAutoSupply.Services;
 using AllenKerberAutoSupply;
+using Google.Cloud.AIPlatform.V1;
+using Google.Cloud.BigQuery.V2;
 using Google.Cloud.Firestore;
 using Google.Cloud.Storage.V1;
 using Grpc.Core;
@@ -13,6 +15,8 @@ using Microsoft.AspNetCore.Authentication.OAuth;
 using MigraDocCore.DocumentObjectModel.MigraDoc.DocumentObjectModel.Shapes;
 using Resend;
 using SixLabors.ImageSharp.PixelFormats;
+using JobsClient = Google.Cloud.Run.V2.JobsClient;
+using VertexJobServiceClient = Google.Cloud.AIPlatform.V1.JobServiceClient;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
@@ -36,6 +40,20 @@ builder.Services.AddSingleton(sp =>
     return new FirestoreDbBuilder { ProjectId = options.ProjectId, DatabaseId = options.FirestoreDatabase }.Build();
 });
 builder.Services.AddSingleton(StorageClient.Create());
+builder.Services.AddSingleton(sp =>
+{
+    var options = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<GoogleCloudOptions>>().Value;
+    return BigQueryClient.Create(options.ProjectId);
+});
+builder.Services.AddSingleton(JobsClient.Create());
+builder.Services.AddSingleton(sp =>
+{
+    var options = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<GoogleCloudOptions>>().Value;
+    return new JobServiceClientBuilder
+    {
+        Endpoint = $"{options.Region}-aiplatform.googleapis.com"
+    }.Build();
+});
 builder.Services.AddDistributedMemoryCache();
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<IInvoiceUploadReconciliationStore, FirestoreInvoiceUploadReconciliationStore>();
@@ -57,6 +75,9 @@ builder.Services.AddSingleton<ISalesCallDataRepository, FirestoreSalesCallReposi
 builder.Services.AddSingleton<ISalesRepository, FirestoreSalesRepository>();
 builder.Services.AddSingleton<ITrendRepository, StorageTrendRepository>();
 builder.Services.AddSingleton<ITrendAnalysisService, TrendAnalysisService>();
+builder.Services.AddSingleton<IOpportunityExportJobOrchestrator, CloudRunOpportunityExportJobOrchestrator>();
+builder.Services.AddSingleton<IRetentionTrainingJobOrchestrator, VertexRetentionTrainingJobOrchestrator>();
+builder.Services.AddSingleton<IRetentionTrainingFeedbackStore, BigQueryRetentionTrainingFeedbackStore>();
 builder.Services.AddSingleton<IUserRoleStore, FirestoreUserRoleStore>();
 builder.Services.AddSingleton<Microsoft.AspNetCore.Identity.IPasswordHasher<UserAccount>,
     Microsoft.AspNetCore.Identity.PasswordHasher<UserAccount>>();
