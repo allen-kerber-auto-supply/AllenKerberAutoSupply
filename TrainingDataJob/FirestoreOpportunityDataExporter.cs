@@ -1,66 +1,49 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Text;
 using AllenKerberAutoSupply.TrainingData;
 using Google.Apis.Bigquery.v2.Data;
 using Google.Cloud.BigQuery.V2;
-using Google.Cloud.Firestore;
 using Google.Cloud.Storage.V1;
 
 internal sealed class FirestoreOpportunityDataExporter(
-    FirestoreDb firestore,
+    OpportunitySourceMirror sourceMirror,
     StorageClient storage,
     BigQueryClient bigQuery,
     string projectId,
     string bucketName,
     string datasetId)
 {
-    private const int PageSize = 500;
     private const string TableId = "opportunity_feature_snapshots";
     private const string RetentionTrainingTableId = "retention_training_examples";
     private const string RetentionScoringTableId = "retention_scoring_features";
+    private const string RetentionPredictionsTableId = "retention_model_predictions";
     private const string NullMarker = "\\N";
 
     public async Task<OpportunityDataExportResult> ExportAsync(CancellationToken cancellationToken)
     {
         var snapshotTime = DateTimeOffset.UtcNow;
         var runId = Guid.NewGuid().ToString("N");
+        var sourceRecords = await sourceMirror.SyncAndReadAsync(snapshotTime, runId, cancellationToken);
         var customers = new Dictionary<int, OpportunityFeatureRow>();
         var customerNumbersByName = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
         var customerNamesByNumber = new Dictionary<int, string>();
         var retentionInvoices = new List<RetentionInvoiceEvent>();
+        var predictionOutcomeInvoices = new List<RetentionInvoiceEvent>();
         var retentionCalls = new List<RetentionCallEvent>();
         long invalidSalesCustomerRecordCount = 0;
 
-        await foreach (var document in ReadDocumentsAsync(
-                           firestore.Collection("sales_customers"),
-                           cancellationToken))
+        foreach (var record in sourceRecords.Where(record => record.SourceCollection == "sales_customers"))
         {
-            var hasCustomerNumber = TryReadInt(
-                document,
-                out var customerNumber,
-                "CustomerNumber",
-                "customer_no",
-                "customer_number",
-                "Customer_No",
-                "id",
-                "Id");
-            if (!hasCustomerNumber
-                && int.TryParse(document.Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var documentId))
-            {
-                customerNumber = documentId;
-                hasCustomerNumber = true;
-            }
-
-            var customerName = ReadString(document, "CustomerName", "customer_name", "Customer_Name", "AccountName", "account_name", "Name", "name");
-            if (!hasCustomerNumber || customerNumber <= 0 || string.IsNullOrWhiteSpace(customerName))
+            var customerNumber = record.CustomerNumber;
+            var customerName = record.CustomerName ?? string.Empty;
+            if (!customerNumber.HasValue || customerNumber.Value <= 0 || string.IsNullOrWhiteSpace(customerName))
             {
                 invalidSalesCustomerRecordCount++;
                 continue;
             }
 
-            GetOrCreateRow(customers, customerNumber).HasSalesCustomerRecord = true;
-            customerNamesByNumber.TryAdd(customerNumber, customerName);
+            GetOrCreateRow(customers, customerNumber.Value).HasSalesCustomerRecord = true;
+            customerNamesByNumber.TryAdd(customerNumber.Value, customerName);
 
             var normalizedName = NormalizeAccountName(customerName);
             if (normalizedName.Length == 0)
@@ -71,7 +54,7 @@ internal sealed class FirestoreOpportunityDataExporter(
                 customerNumbers = [];
                 customerNumbersByName.Add(normalizedName, customerNumbers);
             }
-            customerNumbers.Add(customerNumber);
+            customerNumbers.Add(customerNumber.Value);
         }
 
         long invoiceDocumentCount = 0;
@@ -79,30 +62,20 @@ internal sealed class FirestoreOpportunityDataExporter(
         long invalidInvoiceAmountCount = 0;
         long missingInvoiceDateCount = 0;
         long futureDatedInvoiceCount = 0;
-        await foreach (var document in ReadDocumentsAsync(
-                           firestore.Collection("invoices"),
-                           cancellationToken))
+        foreach (var record in sourceRecords.Where(record => record.SourceCollection == "invoices"))
         {
             invoiceDocumentCount++;
-            if (!TryReadInt(document, out var customerNumber, "CustomerNumber") || customerNumber <= 0)
+            if (!record.CustomerNumber.HasValue || record.CustomerNumber.Value <= 0)
             {
                 invalidInvoiceCustomerNumberCount++;
                 continue;
             }
-            var invoiceCustomerName = ReadString(
-                document,
-                "CustomerName",
-                "customer_name",
-                "Customer_Name");
+            var customerNumber = record.CustomerNumber.Value;
+            var invoiceCustomerName = record.CustomerName ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(invoiceCustomerName))
                 customerNamesByNumber.TryAdd(customerNumber, invoiceCustomerName);
 
-            if (!TryReadDouble(document, out var invoiceAmount, "InvoiceAmount"))
-            {
-                invalidInvoiceAmountCount++;
-                continue;
-            }
-            var invoiceDate = ReadTimestamp(document, "InvoiceDate");
+            var invoiceDate = record.InvoiceDate;
             if (!invoiceDate.HasValue)
             {
                 missingInvoiceDateCount++;
@@ -114,6 +87,15 @@ internal sealed class FirestoreOpportunityDataExporter(
                 continue;
             }
 
+            predictionOutcomeInvoices.Add(
+                new RetentionInvoiceEvent(customerNumber, invoiceDate.Value, 0));
+            if (!record.InvoiceAmount.HasValue)
+            {
+                invalidInvoiceAmountCount++;
+                continue;
+            }
+
+            var invoiceAmount = record.InvoiceAmount.Value;
             retentionInvoices.Add(new RetentionInvoiceEvent(customerNumber, invoiceDate.Value, invoiceAmount));
             var row = GetOrCreateRow(customers, customerNumber);
             row.InvoiceCount++;
@@ -130,12 +112,10 @@ internal sealed class FirestoreOpportunityDataExporter(
         long missingCallDateCount = 0;
         long invalidCallDurationCount = 0;
 
-        await foreach (var document in ReadDocumentsAsync(
-                           firestore.Collection("sales_calls"),
-                           cancellationToken))
+        foreach (var record in sourceRecords.Where(record => record.SourceCollection == "sales_calls"))
         {
             salesCallDocumentCount++;
-            var accountName = ReadString(document, "AccountName", "account_name", "Account_Name", "CustomerName", "customer_name");
+            var accountName = record.AccountName ?? string.Empty;
             if (string.IsNullOrWhiteSpace(accountName))
             {
                 missingAccountNameCallCount++;
@@ -155,12 +135,13 @@ internal sealed class FirestoreOpportunityDataExporter(
             }
 
             matchedSalesCallCount++;
-            var callDate = ReadTimestamp(document, "CallDate", "call_date", "Call_DTM");
-            if (!TryReadInt(document, out var status, "Status", "status") || status is < 0 or > 3)
+            var callDate = record.CallDate;
+            if (!record.CallStatus.HasValue || record.CallStatus.Value is < 0 or > 3)
             {
                 invalidCallStatusCount++;
                 continue;
             }
+            var status = record.CallStatus.Value;
             if (status is 0 or 2)
                 continue;
             if (!callDate.HasValue)
@@ -180,15 +161,15 @@ internal sealed class FirestoreOpportunityDataExporter(
 
             row.LastCallDate = Max(row.LastCallDate, callDate);
             int? durationObservation = null;
-            if (!TryReadInt(document, out var durationMinutes, "CallDuration", "call_duration", "Call_Duration")
-                || durationMinutes < 0
-                || durationMinutes > 480)
+            if (!record.CallDuration.HasValue ||
+                record.CallDuration.Value < 0 ||
+                record.CallDuration.Value > 480)
             {
                 invalidCallDurationCount++;
             }
-            else if (durationMinutes > 0)
+            else if (record.CallDuration.Value > 0)
             {
-                durationObservation = durationMinutes;
+                durationObservation = record.CallDuration.Value;
                 row.TotalCallDurationMinutes += durationObservation.Value;
                 row.DurationObservationCount++;
             }
@@ -212,15 +193,43 @@ internal sealed class FirestoreOpportunityDataExporter(
             customerNamesByNumber,
             snapshotTime,
             runId);
+        var pendingPredictions = await LoadPendingRetentionPredictionsAsync(
+            snapshotTime,
+            cancellationToken);
+        var predictionOutcomeResolutionDeferred =
+            invalidInvoiceCustomerNumberCount > 0 || missingInvoiceDateCount > 0;
+        var predictionOutcomes = datasetBuilder.ResolveMaturedPredictionOutcomes(
+            pendingPredictions,
+            predictionOutcomeInvoices,
+            snapshotTime,
+            !predictionOutcomeResolutionDeferred,
+            runId);
         var atRiskExampleCount = trainingExamples.LongCount(example => example.AtRisk90d);
         var retentionObjectName = $"retention-training/{snapshotTime:yyyy/MM/dd}/{runId}.csv";
         var scoringObjectName = $"retention-scoring-features/{snapshotTime:yyyy/MM/dd}/{runId}.csv";
+        var outcomesObjectName = $"retention-outcomes/{snapshotTime:yyyy/MM/dd}/{runId}.csv";
         var featureObjectName = $"opportunity-features/{snapshotTime:yyyy/MM/dd}/{runId}.csv";
         var retentionTemporaryFile = Path.GetTempFileName();
         var scoringTemporaryFile = Path.GetTempFileName();
+        var outcomesTemporaryFile = Path.GetTempFileName();
         var featureTemporaryFile = Path.GetTempFileName();
         try
         {
+            if (predictionOutcomes.Count > 0)
+            {
+                await WriteRetentionPredictionOutcomesCsvAsync(
+                    outcomesTemporaryFile,
+                    predictionOutcomes,
+                    cancellationToken);
+                await UploadAndLoadCsvAsync(
+                    outcomesTemporaryFile,
+                    outcomesObjectName,
+                    RetentionPredictionsTableId,
+                    CreateRetentionPredictionsSchema(),
+                    WriteDisposition.WriteAppend,
+                    cancellationToken);
+            }
+
             await WriteRetentionCsvAsync(
                 retentionTemporaryFile,
                 trainingExamples,
@@ -287,14 +296,101 @@ internal sealed class FirestoreOpportunityDataExporter(
                 trainingExamples.Count == 0 ? null : trainingExamples[0].CutoffDate,
                 trainingExamples.Count == 0 ? null : trainingExamples[^1].CutoffDate,
                 retentionStorageUri,
-                $"{projectId}.{datasetId}.{RetentionTrainingTableId}");
+                $"{projectId}.{datasetId}.{RetentionTrainingTableId}")
+            {
+                PredictionOutcomeCount = predictionOutcomes.Count,
+                PredictionOutcomeResolutionDeferredForDataQuality = predictionOutcomeResolutionDeferred
+            };
         }
         finally
         {
             File.Delete(retentionTemporaryFile);
             File.Delete(scoringTemporaryFile);
+            File.Delete(outcomesTemporaryFile);
             File.Delete(featureTemporaryFile);
         }
+    }
+
+    private async Task<IReadOnlyList<RetentionModelPrediction>> LoadPendingRetentionPredictionsAsync(
+        DateTimeOffset snapshotTime,
+        CancellationToken cancellationToken)
+    {
+        var query = $"""
+            WITH latest_predictions AS (
+              SELECT
+                prediction_id,
+                model_run_id,
+                snapshot_time,
+                customer_number,
+                comparison_window_days,
+                invoice_count_last_90_days,
+                invoice_count_same_period_last_year,
+                invoice_amount_last_90_days,
+                invoice_amount_same_period_last_year,
+                days_since_last_invoice,
+                completed_call_count_last_90_days,
+                completed_call_count_same_period_last_year,
+                other_closed_call_count_last_90_days,
+                other_closed_call_count_same_period_last_year,
+                average_call_duration_minutes_last_90_days,
+                estimated_risk,
+                outcome_at_risk_90d,
+                ROW_NUMBER() OVER (
+                  PARTITION BY prediction_id
+                  ORDER BY recorded_at DESC
+                ) AS row_number
+              FROM `{projectId}.{datasetId}.{RetentionPredictionsTableId}`
+            )
+            SELECT
+              prediction_id,
+              model_run_id,
+              snapshot_time,
+              customer_number,
+              comparison_window_days,
+              invoice_count_last_90_days,
+              invoice_count_same_period_last_year,
+              invoice_amount_last_90_days,
+              invoice_amount_same_period_last_year,
+              days_since_last_invoice,
+              completed_call_count_last_90_days,
+              completed_call_count_same_period_last_year,
+              other_closed_call_count_last_90_days,
+              other_closed_call_count_same_period_last_year,
+              average_call_duration_minutes_last_90_days,
+              estimated_risk
+            FROM latest_predictions
+            WHERE row_number = 1
+              AND outcome_at_risk_90d IS NULL
+              AND snapshot_time < @snapshotTime
+            """;
+        var rows = await bigQuery.ExecuteQueryAsync(
+            query,
+            [new BigQueryParameter("snapshotTime", BigQueryDbType.Timestamp, snapshotTime.UtcDateTime)],
+            cancellationToken: cancellationToken);
+
+        return rows
+            .Select(row => new RetentionModelPrediction(
+                Convert.ToString(row["prediction_id"], CultureInfo.InvariantCulture)
+                    ?? throw new InvalidOperationException("A prediction row has no prediction ID."),
+                Convert.ToString(row["model_run_id"], CultureInfo.InvariantCulture)
+                    ?? throw new InvalidOperationException("A prediction row has no model run ID."),
+                ReadBigQueryTimestamp(row["snapshot_time"]),
+                Convert.ToInt32(row["customer_number"], CultureInfo.InvariantCulture),
+                Convert.ToInt32(row["comparison_window_days"], CultureInfo.InvariantCulture),
+                Convert.ToInt64(row["invoice_count_last_90_days"], CultureInfo.InvariantCulture),
+                Convert.ToInt64(row["invoice_count_same_period_last_year"], CultureInfo.InvariantCulture),
+                Convert.ToDouble(row["invoice_amount_last_90_days"], CultureInfo.InvariantCulture),
+                Convert.ToDouble(row["invoice_amount_same_period_last_year"], CultureInfo.InvariantCulture),
+                Convert.ToInt32(row["days_since_last_invoice"], CultureInfo.InvariantCulture),
+                Convert.ToInt64(row["completed_call_count_last_90_days"], CultureInfo.InvariantCulture),
+                Convert.ToInt64(row["completed_call_count_same_period_last_year"], CultureInfo.InvariantCulture),
+                Convert.ToInt64(row["other_closed_call_count_last_90_days"], CultureInfo.InvariantCulture),
+                Convert.ToInt64(row["other_closed_call_count_same_period_last_year"], CultureInfo.InvariantCulture),
+                row["average_call_duration_minutes_last_90_days"] is { } averageDuration
+                    ? Convert.ToDouble(averageDuration, CultureInfo.InvariantCulture)
+                    : null,
+                Convert.ToDouble(row["estimated_risk"], CultureInfo.InvariantCulture)))
+            .ToArray();
     }
 
     private async Task<string> UploadAndLoadCsvAsync(
@@ -336,27 +432,6 @@ internal sealed class FirestoreOpportunityDataExporter(
             throw new InvalidOperationException($"BigQuery load failed: {error.Message}");
 
         return storageUri;
-    }
-
-    private static async IAsyncEnumerable<DocumentSnapshot> ReadDocumentsAsync(
-        CollectionReference collection,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        var query = collection.OrderBy(FieldPath.DocumentId).Limit(PageSize);
-        while (true)
-        {
-            var page = await query.GetSnapshotAsync(cancellationToken);
-            if (page.Documents.Count == 0)
-                yield break;
-
-            foreach (var document in page.Documents)
-                yield return document;
-
-            if (page.Documents.Count < PageSize)
-                yield break;
-
-            query = query.StartAfter(page.Documents[^1]);
-        }
     }
 
     private static async Task WriteCsvAsync(
@@ -471,6 +546,46 @@ internal sealed class FirestoreOpportunityDataExporter(
         }
     }
 
+    private static async Task WriteRetentionPredictionOutcomesCsvAsync(
+        string path,
+        IEnumerable<RetentionModelPredictionOutcome> outcomes,
+        CancellationToken cancellationToken)
+    {
+        await using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
+        await using var writer = new StreamWriter(stream, new UTF8Encoding(false));
+        await writer.WriteLineAsync(
+            "prediction_id,model_run_id,snapshot_time,customer_number,comparison_window_days,invoice_count_last_90_days,invoice_count_same_period_last_year,invoice_amount_last_90_days,invoice_amount_same_period_last_year,days_since_last_invoice,completed_call_count_last_90_days,completed_call_count_same_period_last_year,other_closed_call_count_last_90_days,other_closed_call_count_same_period_last_year,average_call_duration_minutes_last_90_days,estimated_risk,outcome_at_risk_90d,recorded_at,resolved_by_run_id");
+
+        foreach (var outcome in outcomes)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var prediction = outcome.Prediction;
+            var values = new[]
+            {
+                prediction.PredictionId,
+                prediction.ModelRunId,
+                FormatTimestamp(prediction.SnapshotTime),
+                prediction.CustomerNumber.ToString(CultureInfo.InvariantCulture),
+                prediction.ComparisonWindowDays.ToString(CultureInfo.InvariantCulture),
+                prediction.InvoiceCountLast90Days.ToString(CultureInfo.InvariantCulture),
+                prediction.InvoiceCountSamePeriodLastYear.ToString(CultureInfo.InvariantCulture),
+                prediction.InvoiceAmountLast90Days.ToString("0.00", CultureInfo.InvariantCulture),
+                prediction.InvoiceAmountSamePeriodLastYear.ToString("0.00", CultureInfo.InvariantCulture),
+                prediction.DaysSinceLastInvoice.ToString(CultureInfo.InvariantCulture),
+                prediction.CompletedCallCountLast90Days.ToString(CultureInfo.InvariantCulture),
+                prediction.CompletedCallCountSamePeriodLastYear.ToString(CultureInfo.InvariantCulture),
+                prediction.OtherClosedCallCountLast90Days.ToString(CultureInfo.InvariantCulture),
+                prediction.OtherClosedCallCountSamePeriodLastYear.ToString(CultureInfo.InvariantCulture),
+                prediction.AverageCallDurationMinutesLast90Days?.ToString("0.###", CultureInfo.InvariantCulture) ?? NullMarker,
+                prediction.EstimatedRisk.ToString("0.################", CultureInfo.InvariantCulture),
+                outcome.AtRisk90d ? "true" : "false",
+                FormatTimestamp(outcome.RecordedAt),
+                outcome.ResolvedByRunId
+            };
+            await writer.WriteLineAsync(string.Join(',', values));
+        }
+    }
+
     private static TableSchema CreateSchema() => new TableSchemaBuilder
     {
         { "run_id", BigQueryDbType.String },
@@ -528,6 +643,29 @@ internal sealed class FirestoreOpportunityDataExporter(
         { "average_call_duration_minutes_last_90_days", BigQueryDbType.Float64 }
     }.Build();
 
+    private static TableSchema CreateRetentionPredictionsSchema() => new TableSchemaBuilder
+    {
+        { "prediction_id", BigQueryDbType.String },
+        { "model_run_id", BigQueryDbType.String },
+        { "snapshot_time", BigQueryDbType.Timestamp },
+        { "customer_number", BigQueryDbType.Int64 },
+        { "comparison_window_days", BigQueryDbType.Int64 },
+        { "invoice_count_last_90_days", BigQueryDbType.Int64 },
+        { "invoice_count_same_period_last_year", BigQueryDbType.Int64 },
+        { "invoice_amount_last_90_days", BigQueryDbType.Float64 },
+        { "invoice_amount_same_period_last_year", BigQueryDbType.Float64 },
+        { "days_since_last_invoice", BigQueryDbType.Int64 },
+        { "completed_call_count_last_90_days", BigQueryDbType.Int64 },
+        { "completed_call_count_same_period_last_year", BigQueryDbType.Int64 },
+        { "other_closed_call_count_last_90_days", BigQueryDbType.Int64 },
+        { "other_closed_call_count_same_period_last_year", BigQueryDbType.Int64 },
+        { "average_call_duration_minutes_last_90_days", BigQueryDbType.Float64 },
+        { "estimated_risk", BigQueryDbType.Float64 },
+        { "outcome_at_risk_90d", BigQueryDbType.Bool },
+        { "recorded_at", BigQueryDbType.Timestamp },
+        { "resolved_by_run_id", BigQueryDbType.String }
+    }.Build();
+
     private static string EscapeCsv(string value) =>
         $"\"{value.Replace("\r", " ", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal).Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
@@ -541,73 +679,6 @@ internal sealed class FirestoreOpportunityDataExporter(
         row = new OpportunityFeatureRow(customerNumber);
         rows.Add(customerNumber, row);
         return row;
-    }
-
-    private static string ReadString(DocumentSnapshot document, params string[] fieldNames)
-    {
-        var data = document.ToDictionary();
-        foreach (var fieldName in fieldNames)
-        {
-            if (data.TryGetValue(fieldName, out var value) && value is not null)
-                return value.ToString()?.Trim() ?? string.Empty;
-        }
-
-        return string.Empty;
-    }
-
-    private static bool TryReadInt(DocumentSnapshot document, out int result, params string[] fieldNames)
-    {
-        var data = document.ToDictionary();
-        foreach (var fieldName in fieldNames)
-        {
-            if (data.TryGetValue(fieldName, out var value)
-                && int.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Integer, CultureInfo.InvariantCulture, out result))
-                return true;
-        }
-
-        result = 0;
-        return false;
-    }
-
-    private static bool TryReadDouble(DocumentSnapshot document, out double result, params string[] fieldNames)
-    {
-        var data = document.ToDictionary();
-        foreach (var fieldName in fieldNames)
-        {
-            if (data.TryGetValue(fieldName, out var value)
-                && double.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out result)
-                && double.IsFinite(result))
-                return true;
-        }
-
-        result = 0;
-        return false;
-    }
-
-    private static DateTimeOffset? ReadTimestamp(DocumentSnapshot document, params string[] fieldNames)
-    {
-        var data = document.ToDictionary();
-        foreach (var fieldName in fieldNames)
-        {
-            if (!data.TryGetValue(fieldName, out var value) || value is null)
-                continue;
-
-            if (value is Timestamp timestamp)
-                return timestamp.ToDateTimeOffset();
-            if (value is DateTime dateTime)
-            {
-                var utc = DateTime.SpecifyKind(dateTime, DateTimeKind.Utc);
-                return new DateTimeOffset(utc);
-            }
-            if (DateTimeOffset.TryParse(
-                    Convert.ToString(value, CultureInfo.InvariantCulture),
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                    out var parsed))
-                return parsed;
-        }
-
-        return null;
     }
 
     private static string NormalizeAccountName(string name) =>
@@ -625,6 +696,14 @@ internal sealed class FirestoreOpportunityDataExporter(
 
     private static string FormatTimestamp(DateTimeOffset? value) =>
         value?.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture) ?? NullMarker;
+
+    private static DateTimeOffset ReadBigQueryTimestamp(object value) =>
+        value switch
+        {
+            DateTimeOffset dateTimeOffset => dateTimeOffset.ToUniversalTime(),
+            DateTime dateTime => new DateTimeOffset(DateTime.SpecifyKind(dateTime, DateTimeKind.Utc)),
+            _ => throw new InvalidOperationException("A prediction row has an invalid snapshot timestamp.")
+        };
 
     private sealed class OpportunityFeatureRow(int customerNumber)
     {
@@ -669,4 +748,8 @@ internal sealed record OpportunityDataExportResult(
     DateTimeOffset? EarliestTrainingCutoff,
     DateTimeOffset? LatestTrainingCutoff,
     string RetentionTrainingStorageUri,
-    string RetentionTrainingTable);
+    string RetentionTrainingTable)
+{
+    public int PredictionOutcomeCount { get; init; }
+    public bool PredictionOutcomeResolutionDeferredForDataQuality { get; init; }
+}

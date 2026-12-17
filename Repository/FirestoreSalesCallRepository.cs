@@ -9,11 +9,13 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
     {
         var customerSnapshot = await firestore.Collection("sales_customers").GetSnapshotAsync(cancellationToken);
         var customerNames = customerSnapshot.Documents
-            .Select(document => SalesFirestoreMapper.MapSalesCustomer(document).CustomerName.Trim())
+            .Select(SalesFirestoreMapper.MapSalesCustomer)
+            .Where(customer => !customer.IsDeleted)
+            .Select(customer => customer.CustomerName.Trim())
             .Where(name => !string.IsNullOrWhiteSpace(name))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var result = calls.ToList();
+        var result = calls.Where(call => !call.IsDeleted).ToList();
         foreach (var call in result)
         {
             call.IsProspect = !customerNames.Contains((call.AccountName ?? string.Empty).Trim());
@@ -27,7 +29,7 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
     public async Task<SalesCall?> GetCallRecordAsync(int callId, CancellationToken cancellationToken = default)
     {
         var doc = await firestore.Collection("sales_calls").Document(callId.ToString()).GetSnapshotAsync(cancellationToken);
-        if (!doc.Exists)
+        if (!doc.Exists || doc.ConvertTo<SalesCall>().IsDeleted)
             return null;
 
         var calls = await ApplyCustomerStatusAsync([SalesFirestoreMapper.MapSalesCall(doc)], cancellationToken);
@@ -53,6 +55,7 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
 
         var calls = snapshot.Documents
             .Select(SalesFirestoreMapper.MapSalesCall)
+            .Where(call => !call.IsDeleted)
             .OrderByDescending(c => c.CallDate)
             .ToList();
 
@@ -71,6 +74,7 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
 
         var calls = snapshot.Documents
             .Select(SalesFirestoreMapper.MapSalesCall)
+            .Where(c => !c.IsDeleted)
             .Where(c => string.Equals((c.AccountName ?? string.Empty).Trim(), name, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(c => c.CallDate ?? c.CreatedDate)
             .ToList();
@@ -91,6 +95,7 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
         var snapshot = await query.GetSnapshotAsync(cancellationToken);
         var calls = snapshot.Documents
             .Select(SalesFirestoreMapper.MapSalesCall)
+            .Where(call => !call.IsDeleted)
             .OrderBy(c => c.CallDate)
             .ToList();
 
@@ -125,6 +130,7 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
 
         var calls = snapshot.Documents
             .Select(SalesFirestoreMapper.MapSalesCall)
+            .Where(call => !call.IsDeleted)
             .ToList();
         calls = await ApplyCustomerStatusAsync(calls, cancellationToken);
 
@@ -156,6 +162,7 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
 
         var calls = snapshot.Documents
             .Select(SalesFirestoreMapper.MapSalesCall)
+            .Where(call => !call.IsDeleted)
             .OrderByDescending(c => c.CallDate ?? c.CreatedDate)
             .ToList();
         calls = await ApplyCustomerStatusAsync(calls, cancellationToken);
@@ -189,13 +196,15 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
         // Check if account name exists in sales_customers to set IsProspect
         var customerSnapshot = await firestore.Collection("sales_customers")
             .WhereEqualTo(nameof(SalesCustomer.CustomerName), accountName)
-            .Limit(1)
             .GetSnapshotAsync(cancellationToken);
-        bool customerExists = customerSnapshot.Documents.Count > 0;
+        bool customerExists = customerSnapshot.Documents
+            .Select(SalesFirestoreMapper.MapSalesCustomer)
+            .Any(customer => !customer.IsDeleted);
 
         call.CallID = nextCallId;
         call.CreatedDate ??= Timestamp.GetCurrentTimestamp();
         call.IsProspect = !customerExists;
+        call.IsDeleted = false;
 
         var docRef = firestore.Collection("sales_calls").Document(nextCallId.ToString());
         await docRef.SetAsync(call, cancellationToken: cancellationToken);
@@ -206,7 +215,7 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
     {
         var docRef = firestore.Collection("sales_calls").Document(call.CallID.ToString());
         var doc = await docRef.GetSnapshotAsync(cancellationToken);
-        if (!doc.Exists)
+        if (!doc.Exists || doc.ConvertTo<SalesCall>().IsDeleted)
             return false;
 
         string accountName = (call.AccountName ?? string.Empty).Trim();
@@ -214,9 +223,11 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
         bool customerExists = allCust.Documents.Any(d =>
         {
             var c = SalesFirestoreMapper.MapSalesCustomer(d);
-            return string.Equals(c.CustomerName, accountName, StringComparison.OrdinalIgnoreCase);
+            return !c.IsDeleted &&
+                string.Equals(c.CustomerName, accountName, StringComparison.OrdinalIgnoreCase);
         });
         call.IsProspect = !customerExists;
+        call.IsDeleted = false;
 
         await docRef.SetAsync(call, SetOptions.MergeAll, cancellationToken: cancellationToken);
         return true;
@@ -226,10 +237,14 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
     {
         var docRef = firestore.Collection("sales_calls").Document(callId.ToString());
         var doc = await docRef.GetSnapshotAsync(cancellationToken);
-        if (!doc.Exists)
+        if (!doc.Exists || doc.ConvertTo<SalesCall>().IsDeleted)
             return false;
 
-        await docRef.DeleteAsync(cancellationToken: cancellationToken);
+        await docRef.UpdateAsync(new Dictionary<string, object>
+        {
+            [nameof(SalesCall.IsDeleted)] = true,
+            [nameof(SalesCall.UpdatedAt)] = FieldValue.ServerTimestamp
+        }, cancellationToken: cancellationToken);
         return true;
     }
 }

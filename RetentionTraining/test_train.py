@@ -7,10 +7,12 @@ from datetime import date, datetime, timezone
 from train import (
     FEATURE_COLUMNS,
     MANUAL_FEEDBACK_SAMPLE_WEIGHT,
+    PREDICTION_OUTCOME_SAMPLE_WEIGHT,
     _apply_generated_explanations,
     _fit_training_model,
     _model_calculation_breakdown,
     _model_explanation_factors,
+    _prediction_outcome_examples_from_rows,
     _top_decile_metrics,
     describe_activity_signals,
     evaluate_holdout,
@@ -70,7 +72,7 @@ class RetentionScoringTests(unittest.TestCase):
         self.assertEqual(2, recommendations[1]["customerNumber"])
         self.assertEqual(0.99, recommendations[1]["estimatedRisk"])
 
-    def test_not_risky_feedback_keeps_customer_below_unreviewed_accounts(self):
+    def test_admin_review_does_not_override_model_ranking(self):
         customers = [
             self.customer(1, current_count=1, prior_count=1),
             self.customer(2, current_count=1, prior_count=1),
@@ -82,12 +84,16 @@ class RetentionScoringTests(unittest.TestCase):
             {1},
         )
 
-        self.assertEqual(2, recommendations[0]["customerNumber"])
-        self.assertEqual(1, recommendations[1]["customerNumber"])
-        self.assertEqual("lower", recommendations[1]["priority"])
-        self.assertTrue(recommendations[1]["reviewedNotRisky"])
-        self.assertEqual(0.99, recommendations[1]["estimatedRisk"])
-        self.assertIn("Marked not risky by Sales Admin", recommendations[1]["signals"])
+        self.assertEqual(1, recommendations[0]["customerNumber"])
+        self.assertEqual("high", recommendations[0]["priority"])
+        self.assertTrue(recommendations[0]["reviewedNotRisky"])
+        self.assertEqual(0.99, recommendations[0]["estimatedRisk"])
+        self.assertIn(
+            "Sales Admin review recorded as a low-weight training signal",
+            recommendations[0]["signals"],
+        )
+        self.assertEqual(2, recommendations[1]["customerNumber"])
+        self.assertEqual(0.1, recommendations[1]["estimatedRisk"])
 
     def test_holdout_top_decile_uses_the_same_baseline_first_order(self):
         baseline_customer = self.customer(1, current_count=1, prior_count=1)
@@ -179,6 +185,25 @@ class RetentionScoringTests(unittest.TestCase):
         self.assertEqual(41, example["customer_number"])
         self.assertFalse(example["label"])
         self.assertEqual([1.0] * len(FEATURE_COLUMNS), example["features"])
+
+    def test_prediction_outcome_rows_use_the_observed_90_day_label(self):
+        row = {
+            "snapshot_time": datetime(2026, 9, 15, tzinfo=timezone.utc),
+            "customer_number": 41,
+            "outcome_at_risk_90d": False,
+            **{column: 1 for column in FEATURE_COLUMNS},
+        }
+
+        example = _prediction_outcome_examples_from_rows([row])[0]
+
+        self.assertEqual(row["snapshot_time"], example["cutoff_date"])
+        self.assertEqual(41, example["customer_number"])
+        self.assertFalse(example["label"])
+        self.assertEqual([1.0] * len(FEATURE_COLUMNS), example["features"])
+
+    def test_manual_review_weight_is_weaker_than_observed_outcome_weight(self):
+        self.assertGreater(MANUAL_FEEDBACK_SAMPLE_WEIGHT, 0)
+        self.assertLess(MANUAL_FEEDBACK_SAMPLE_WEIGHT, PREDICTION_OUTCOME_SAMPLE_WEIGHT)
 
     def test_fit_training_model_routes_sample_weights_to_logistic_regression(self):
         model = RecordingModel()

@@ -26,6 +26,8 @@ public sealed class Invoice
     [FirestoreProperty] public string PoNumber { get; set; } = string.Empty;
     [FirestoreProperty] public bool HasImages { get; set; }
     [FirestoreProperty] public string ImageObjectName { get; set; } = string.Empty;
+    [FirestoreProperty, JsonIgnore] public bool IsDeleted { get; set; }
+    [FirestoreProperty, ServerTimestamp, JsonIgnore] public Timestamp? UpdatedAt { get; set; }
 }
 
 [FirestoreData]

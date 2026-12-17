@@ -48,139 +48,6 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, #f59e0b 16%, transparent);
 }
 
-.export-copy h2 {
-  margin: 0;
-  color: var(--text);
-  font-size: clamp(1.05rem, 1.5vw, 1.25rem);
-  letter-spacing: -0.02em;
-}
-
-.next-step-label {
-  color: var(--muted);
-  font-size: 0.66rem;
-  font-weight: 800;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-}
-
-.export-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-top: 1rem;
-  padding: 0.9rem 1.15rem;
-}
-
-.export-copy {
-  min-width: 0;
-}
-
-.export-copy .eyebrow {
-  margin: 0 0 0.25rem;
-}
-
-.export-copy > p:last-of-type {
-  margin: 0.45rem 0 0;
-  color: var(--muted);
-  font-size: 0.82rem;
-  line-height: 1.5;
-}
-
-.export-copy > p.export-success,
-.export-copy > p.export-error {
-  margin-top: 0.35rem;
-}
-
-.export-copy > p.export-success {
-  color: #16a34a;
-  font-size: 0.76rem;
-  font-weight: 700;
-}
-
-.export-copy > p.export-error {
-  color: #dc2626;
-  font-size: 0.76rem;
-}
-
-:host-context(.dark-theme) .export-copy > p.export-error {
-  color: #fca5a5;
-}
-
-.export-actions {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 0.65rem;
-}
-
-.export-actions .button {
-  min-height: 44px;
-  gap: 0.55rem;
-  padding: 0.7rem 1rem;
-  border-radius: 10px;
-  font-size: 0.8rem;
-  transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
-}
-
-.export-actions .button svg {
-  width: 1rem;
-  height: 1rem;
-  fill: currentColor;
-}
-
-.export-actions .button.primary {
-  border-color: transparent;
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  color: #fff;
-  box-shadow: 0 5px 14px color-mix(in srgb, #1d4ed8 28%, transparent);
-}
-
-.export-actions .button.primary:hover:not(:disabled) {
-  transform: translateY(-2px);
-  background: linear-gradient(135deg, #1d4ed8, #1e40af);
-  box-shadow: 0 8px 18px color-mix(in srgb, #1d4ed8 36%, transparent);
-}
-
-.export-actions .button.secondary:hover:not(:disabled) {
-  transform: translateY(-1px);
-  border-color: var(--blue);
-  background: color-mix(in srgb, var(--blue) 8%, var(--surface));
-}
-
-.export-actions .button:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--blue) 45%, transparent);
-  outline-offset: 3px;
-}
-
-.export-actions .button:disabled {
-  transform: none;
-  box-shadow: none;
-}
-
-.refresh-button svg {
-  fill: none !important;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.refresh-button svg.is-loading {
-  animation: refresh-spin 0.9s linear infinite;
-}
-
-.export-spinner {
-  width: 1rem;
-  height: 1rem;
-  flex: 0 0 auto;
-  border: 2px solid currentColor;
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: status-spin 0.8s linear infinite;
-}
-
 .training-card {
   display: grid;
   gap: 0.75rem;
@@ -584,46 +451,10 @@
   font-size: 1rem;
 }
 
-.snapshot-refresh-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.45rem 0.7rem;
-  margin-top: 0.4rem;
-}
-
-.snapshot-refresh-row p {
-  margin: 0;
+.snapshot-time {
+  margin: 0.4rem 0 0;
   color: var(--muted);
   font-size: 0.72rem;
-}
-
-.snapshot-refresh-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-height: 32px;
-  padding: 0.35rem 0.6rem;
-  font-size: 0.7rem;
-}
-
-.snapshot-refresh-button svg {
-  width: 0.9rem;
-  height: 0.9rem;
-}
-
-.snapshot-export-error {
-  margin: 0;
-  font-size: 0.7rem;
-  line-height: 1.4;
-}
-
-.snapshot-export-error {
-  color: #dc2626;
-}
-
-:host-context(.dark-theme) .snapshot-export-error {
-  color: #fca5a5;
 }
 
 .risk-list-heading > div > p:last-child {
@@ -847,12 +678,6 @@
   color: #15803d;
 }
 
-.priority-pill.priority-reviewed {
-  border-color: color-mix(in srgb, #2563eb 32%, var(--line));
-  background: color-mix(in srgb, #2563eb 9%, var(--surface));
-  color: #1d4ed8;
-}
-
 :host-context(.dark-theme) .priority-pill.priority-high {
   color: #fca5a5;
 }
@@ -863,10 +688,6 @@
 
 :host-context(.dark-theme) .priority-pill.priority-lower {
   color: #4ade80;
-}
-
-:host-context(.dark-theme) .priority-pill.priority-reviewed {
-  color: #93c5fd;
 }
 
 .signal-list {
@@ -926,12 +747,6 @@
     align-items: flex-start;
   }
 
-  .export-card {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 1rem;
-  }
-
   .training-metrics {
     grid-template-columns: 1fr;
   }
@@ -950,10 +765,6 @@
     align-items: flex-start;
   }
 
-  .export-actions {
-    justify-content: flex-start;
-    width: 100%;
-  }
 }
 
 @media (max-width: 480px) {
@@ -962,20 +773,9 @@
     align-items: flex-start;
   }
 
-  .export-actions {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .export-actions .button {
-    width: 100%;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .export-actions .button,
-  .refresh-button svg.is-loading,
-  .export-spinner,
   .training-spinner,
   .weightlifter-arms,
   .weightlifter-bar {

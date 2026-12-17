@@ -171,6 +171,60 @@ public sealed class RetentionTrainingDatasetBuilderTests
         Assert.Equal(2, example.InvoiceCountSamePeriodLastYear);
     }
 
+    [Fact]
+    public void ResolveMaturedPredictionOutcomes_UsesOnlyCompleteInvoiceWindows()
+    {
+        var predictions = new[]
+        {
+            Prediction(41, Cutoff),
+            Prediction(42, Cutoff),
+            Prediction(43, Cutoff.AddDays(1))
+        };
+        var invoices = new[]
+        {
+            Invoice(41, Cutoff.AddDays(90), 25)
+        };
+
+        var outcomes = new RetentionTrainingDatasetBuilder()
+            .ResolveMaturedPredictionOutcomes(
+                predictions,
+                invoices,
+                Cutoff.AddDays(90),
+                true,
+                "resolution-run");
+
+        Assert.Equal(2, outcomes.Count);
+        Assert.False(outcomes.Single(outcome => outcome.Prediction.CustomerNumber == 41).AtRisk90d);
+        Assert.True(outcomes.Single(outcome => outcome.Prediction.CustomerNumber == 42).AtRisk90d);
+        Assert.All(outcomes, outcome => Assert.Equal("resolution-run", outcome.ResolvedByRunId));
+    }
+
+    [Fact]
+    public void ResolveMaturedPredictionOutcomes_RecognizesInvoiceBeforeWindowCompletes()
+    {
+        var predictions = new[]
+        {
+            Prediction(41, Cutoff),
+            Prediction(42, Cutoff)
+        };
+        var invoices = new[]
+        {
+            Invoice(41, Cutoff.AddDays(5), 25)
+        };
+
+        var outcomes = new RetentionTrainingDatasetBuilder()
+            .ResolveMaturedPredictionOutcomes(
+                predictions,
+                invoices,
+                Cutoff.AddDays(10),
+                false,
+                "resolution-run");
+
+        var outcome = Assert.Single(outcomes);
+        Assert.Equal(41, outcome.Prediction.CustomerNumber);
+        Assert.False(outcome.AtRisk90d);
+    }
+
     private static IReadOnlyList<RetentionTrainingExample> Build(
         IReadOnlyCollection<RetentionInvoiceEvent> invoices,
         IReadOnlyCollection<RetentionCallEvent> calls) =>
@@ -189,4 +243,25 @@ public sealed class RetentionTrainingDatasetBuilderTests
         int status,
         int? durationMinutes) =>
         new(customerNumber, date, status, durationMinutes);
+
+    private static RetentionModelPrediction Prediction(
+        int customerNumber,
+        DateTimeOffset snapshotTime) =>
+        new(
+            $"{customerNumber}:{snapshotTime:yyyy-MM}",
+            "model-run",
+            snapshotTime,
+            customerNumber,
+            90,
+            1,
+            1,
+            100,
+            100,
+            30,
+            1,
+            1,
+            0,
+            0,
+            15,
+            0.9);
 }

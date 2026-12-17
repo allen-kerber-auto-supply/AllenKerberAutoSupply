@@ -22,14 +22,12 @@ public sealed class FirestoreSalesCustomerRepository(FirestoreDb firestore, ICus
         var snapshot = await query.GetSnapshotAsync(cancellationToken);
         List<SalesCustomer> customers;
 
-        if (snapshot.Documents.Count > 0)
-        {
-            customers = snapshot.Documents
-                .Select(SalesFirestoreMapper.MapSalesCustomer)
-                .Where(c => !string.IsNullOrWhiteSpace(c.CustomerName))
-                .ToList();
-        }
-        else
+        customers = snapshot.Documents
+            .Select(SalesFirestoreMapper.MapSalesCustomer)
+            .Where(customer => !customer.IsDeleted && !string.IsNullOrWhiteSpace(customer.CustomerName))
+            .ToList();
+
+        if (customers.Count == 0)
         {
             // Fallback to customers collection if sales_customers is empty
             var custSnapshot = await firestore.Collection("customers").GetSnapshotAsync(cancellationToken);
@@ -72,7 +70,8 @@ public sealed class FirestoreSalesCustomerRepository(FirestoreDb firestore, ICus
         bool exists = allSnapshot.Documents.Any(d =>
         {
             var c = SalesFirestoreMapper.MapSalesCustomer(d);
-            return string.Equals(c.CustomerName, name, StringComparison.OrdinalIgnoreCase);
+            return !c.IsDeleted &&
+                string.Equals(c.CustomerName, name, StringComparison.OrdinalIgnoreCase);
         });
 
         if (exists)
@@ -104,11 +103,16 @@ public sealed class FirestoreSalesCustomerRepository(FirestoreDb firestore, ICus
             return false;
 
         var doc = await firestore.Collection("sales_customers").Document(customerNumber.ToString()).GetSnapshotAsync(cancellationToken);
-        if (!doc.Exists)
+        if (!doc.Exists || SalesFirestoreMapper.MapSalesCustomer(doc).IsDeleted)
             return false;
 
         var duplicate = (await firestore.Collection("sales_customers").GetSnapshotAsync(cancellationToken)).Documents.Any(other =>
-            other.Id != doc.Id && string.Equals(SalesFirestoreMapper.MapSalesCustomer(other).CustomerName, customerName.Trim(), StringComparison.OrdinalIgnoreCase));
+        {
+            var otherCustomer = SalesFirestoreMapper.MapSalesCustomer(other);
+            return other.Id != doc.Id &&
+                !otherCustomer.IsDeleted &&
+                string.Equals(otherCustomer.CustomerName, customerName.Trim(), StringComparison.OrdinalIgnoreCase);
+        });
         if (duplicate)
             return false;
 
@@ -116,7 +120,8 @@ public sealed class FirestoreSalesCustomerRepository(FirestoreDb firestore, ICus
         {
             [nameof(SalesCustomer.CustomerName)] = customerName.Trim(),
             [nameof(SalesCustomer.ContactName)] = (contactName ?? string.Empty).Trim(),
-            [nameof(SalesCustomer.ContactPhone)] = (contactPhone ?? string.Empty).Trim()
+            [nameof(SalesCustomer.ContactPhone)] = (contactPhone ?? string.Empty).Trim(),
+            [nameof(SalesCustomer.UpdatedAt)] = FieldValue.ServerTimestamp
         }, cancellationToken: cancellationToken);
         customerListCache.InvalidateSalesCustomers();
         return true;
@@ -135,7 +140,9 @@ public sealed class FirestoreSalesCustomerRepository(FirestoreDb firestore, ICus
 
         var primary = SalesFirestoreMapper.MapSalesCustomer(primaryDoc);
         var duplicate = SalesFirestoreMapper.MapSalesCustomer(duplicateDoc);
-        if (string.IsNullOrWhiteSpace(primary.CustomerName) || string.IsNullOrWhiteSpace(duplicate.CustomerName))
+        if (primary.IsDeleted || duplicate.IsDeleted ||
+            string.IsNullOrWhiteSpace(primary.CustomerName) ||
+            string.IsNullOrWhiteSpace(duplicate.CustomerName))
             return false;
 
         var assignedReps = primary.AssignedSalesReps
@@ -148,20 +155,30 @@ public sealed class FirestoreSalesCustomerRepository(FirestoreDb firestore, ICus
         {
             [nameof(SalesCustomer.AssignedSalesReps)] = assignedReps,
             [nameof(SalesCustomer.ContactName)] = string.IsNullOrWhiteSpace(primary.ContactName) ? duplicate.ContactName : primary.ContactName,
-            [nameof(SalesCustomer.ContactPhone)] = string.IsNullOrWhiteSpace(primary.ContactPhone) ? duplicate.ContactPhone : primary.ContactPhone
+            [nameof(SalesCustomer.ContactPhone)] = string.IsNullOrWhiteSpace(primary.ContactPhone) ? duplicate.ContactPhone : primary.ContactPhone,
+            [nameof(SalesCustomer.UpdatedAt)] = FieldValue.ServerTimestamp
         }, cancellationToken: cancellationToken);
 
         var callSnapshot = await firestore.Collection("sales_calls").GetSnapshotAsync(cancellationToken);
         foreach (var callDoc in callSnapshot.Documents)
         {
             var call = SalesFirestoreMapper.MapSalesCall(callDoc);
-            if (string.Equals(call.AccountName?.Trim(), duplicate.CustomerName.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (!call.IsDeleted &&
+                string.Equals(call.AccountName?.Trim(), duplicate.CustomerName.Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                await callDoc.Reference.UpdateAsync(nameof(SalesCall.AccountName), primary.CustomerName, cancellationToken: cancellationToken);
+                await callDoc.Reference.UpdateAsync(new Dictionary<string, object>
+                {
+                    [nameof(SalesCall.AccountName)] = primary.CustomerName,
+                    [nameof(SalesCall.UpdatedAt)] = FieldValue.ServerTimestamp
+                }, cancellationToken: cancellationToken);
             }
         }
 
-        await duplicateDoc.Reference.DeleteAsync(cancellationToken: cancellationToken);
+        await duplicateDoc.Reference.UpdateAsync(new Dictionary<string, object>
+        {
+            [nameof(SalesCustomer.IsDeleted)] = true,
+            [nameof(SalesCustomer.UpdatedAt)] = FieldValue.ServerTimestamp
+        }, cancellationToken: cancellationToken);
         customerListCache.InvalidateSalesCustomers();
         return true;
     }
@@ -176,7 +193,8 @@ public sealed class FirestoreSalesCustomerRepository(FirestoreDb firestore, ICus
         var matching = allSnapshot.Documents.Where(d =>
         {
             var c = SalesFirestoreMapper.MapSalesCustomer(d);
-            return string.Equals(c.CustomerName, name, StringComparison.OrdinalIgnoreCase);
+            return !c.IsDeleted &&
+                string.Equals(c.CustomerName, name, StringComparison.OrdinalIgnoreCase);
         }).ToList();
 
         if (matching.Count == 0)
@@ -184,7 +202,11 @@ public sealed class FirestoreSalesCustomerRepository(FirestoreDb firestore, ICus
 
         foreach (var doc in matching)
         {
-            await doc.Reference.DeleteAsync(cancellationToken: cancellationToken);
+            await doc.Reference.UpdateAsync(new Dictionary<string, object>
+            {
+                [nameof(SalesCustomer.IsDeleted)] = true,
+                [nameof(SalesCustomer.UpdatedAt)] = FieldValue.ServerTimestamp
+            }, cancellationToken: cancellationToken);
         }
 
         customerListCache.InvalidateSalesCustomers();
@@ -202,7 +224,8 @@ public sealed class FirestoreSalesCustomerRepository(FirestoreDb firestore, ICus
         var existingDoc = allSnapshot.Documents.FirstOrDefault(d =>
         {
             var c = SalesFirestoreMapper.MapSalesCustomer(d);
-            return string.Equals(c.CustomerName, name, StringComparison.OrdinalIgnoreCase);
+            return !c.IsDeleted &&
+                string.Equals(c.CustomerName, name, StringComparison.OrdinalIgnoreCase);
         });
 
         if (existingDoc is not null)
@@ -214,7 +237,11 @@ public sealed class FirestoreSalesCustomerRepository(FirestoreDb firestore, ICus
             if (!customer.AssignedSalesReps.Any(r => string.Equals(r, email, StringComparison.OrdinalIgnoreCase)))
             {
                 customer.AssignedSalesReps.Add(email);
-                await existingDoc.Reference.UpdateAsync(nameof(SalesCustomer.AssignedSalesReps), customer.AssignedSalesReps, cancellationToken: cancellationToken);
+                await existingDoc.Reference.UpdateAsync(new Dictionary<string, object>
+                {
+                    [nameof(SalesCustomer.AssignedSalesReps)] = customer.AssignedSalesReps,
+                    [nameof(SalesCustomer.UpdatedAt)] = FieldValue.ServerTimestamp
+                }, cancellationToken: cancellationToken);
             }
 
             return true;
@@ -263,7 +290,8 @@ public sealed class FirestoreSalesCustomerRepository(FirestoreDb firestore, ICus
         var doc = allSnapshot.Documents.FirstOrDefault(d =>
         {
             var c = SalesFirestoreMapper.MapSalesCustomer(d);
-            return string.Equals(c.CustomerName, name, StringComparison.OrdinalIgnoreCase);
+            return !c.IsDeleted &&
+                string.Equals(c.CustomerName, name, StringComparison.OrdinalIgnoreCase);
         });
 
         if (doc is null)
@@ -274,7 +302,11 @@ public sealed class FirestoreSalesCustomerRepository(FirestoreDb firestore, ICus
             .Where(r => !string.Equals(r, email, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        await doc.Reference.UpdateAsync(nameof(SalesCustomer.AssignedSalesReps), updatedReps, cancellationToken: cancellationToken);
+        await doc.Reference.UpdateAsync(new Dictionary<string, object>
+        {
+            [nameof(SalesCustomer.AssignedSalesReps)] = updatedReps,
+            [nameof(SalesCustomer.UpdatedAt)] = FieldValue.ServerTimestamp
+        }, cancellationToken: cancellationToken);
         customerListCache.InvalidateSalesCustomers();
         return true;
     }

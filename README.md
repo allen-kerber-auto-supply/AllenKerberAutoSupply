@@ -125,11 +125,36 @@ sales-call opportunity pipeline. It enables the required APIs, creates a
 uniform-access Cloud Storage bucket and BigQuery dataset in `us-south1`, creates
 an extraction service account, and applies IAM bindings to the supplied API
 service account (or creates a dedicated API identity when none is supplied).
-It configures a 90-day lifecycle for exported staging CSVs under
-`opportunity-features/`, `retention-training/`, and
-`retention-scoring-features/`. It does not create or modify the existing
-Firestore database. BigQuery feature snapshots remain available until a
-retention policy is selected after the training horizon is defined.
+It also creates the BigQuery source-mirror and export-checkpoint tables, and
+configures a 90-day lifecycle for exported staging CSVs under
+`opportunity-features/`, `retention-training/`,
+`retention-scoring-features/`, `retention-outcomes/`, and
+`opportunity-source-deltas/`. It does not create or modify the existing
+Firestore database. BigQuery feature snapshots and model prediction history
+remain available for training.
+
+The ready-to-run wrapper has the project, Firestore database, training bucket,
+and image names prefilled from this repository's GCP configuration. It
+discovers the existing Cloud Run web-service identity and requires
+`-ApiServiceName` if there is more than one service in `us-south1`. It previews
+provisioning by default:
+
+```powershell
+.\scripts\gcp\run-opportunity-insights-cloud.ps1
+```
+
+After reviewing the preview, apply provisioning, build and publish the export,
+training, and web images, deploy them, and run the initial export with:
+
+```powershell
+.\scripts\gcp\run-opportunity-insights-cloud.ps1 -Apply -RunExport
+```
+
+The script asks you to type `APPLY` before changing Cloud resources. To skip
+the initial data export, omit `-RunExport`; start Vertex AI training from the
+Sales Admin Opportunity Insights page after the export completes. If the
+existing web service is not the only one in `us-south1`, provide
+`-ApiServiceName NAME`; use `-ApiRegion REGION` if it is in another region.
 
 Install the Google Cloud CLI and BigQuery CLI, authenticate with an account
 authorized to enable services and manage IAM/resources in the target project,
@@ -210,6 +235,22 @@ names, phone numbers, invoice numbers, and free-text call comments are excluded.
 Each run appends a timestamped CSV to Cloud Storage and feature rows to the
 `opportunity_feature_snapshots` BigQuery table.
 
+The first successful export performs a full Firestore backfill into the
+`opportunity_source_mirror` table. Later exports read only source documents
+changed since their per-collection BigQuery checkpoints, with a 10-minute
+overlap to cover retries and timestamp ties. The mirror merge is idempotent and
+checkpoints advance only after the merge succeeds. Firestore invoice, sales
+customer, and sales call writes stamp server-side `UpdatedAt` values; deletes
+are recorded as `IsDeleted` tombstones so the mirror can remove those records.
+Raw Firestore document IDs, invoice numbers, contacts, and call comments are
+not stored in the mirror; source document keys are SHA-256 hashes and only the
+fields required for joins and features are retained.
+
+The export still reads the complete BigQuery mirror to rebuild historical
+training examples and current scoring features, but subsequent runs avoid
+rereading unchanged Firestore documents. Existing Firestore records are
+included in the initial full scan without a one-time rewrite.
+
 The same export also rebuilds `opportunity_insights.retention_training_examples`
 from historical invoice and matched closed-call events. Each monthly example
 uses only activity up to its cutoff and compares the latest available portion
@@ -222,6 +263,23 @@ use the same seasonal comparison. Cutoffs without a fully observed 90-day label
 window are excluded. The training table is replaced on each run to avoid
 duplicating examples; the current feature snapshot table continues to append
 runs.
+
+The export also resolves earlier model predictions as outcomes become known.
+If an export observes an invoice after scoring and within the next 90 days, it
+records the missed prediction at that export; if no invoice has appeared, it
+waits until the full 90-day window ends before recording that outcome. It appends the
+original prediction, numeric features, and observed outcome to
+`opportunity_insights.retention_model_predictions`. The trainer records
+predictions under a stable account-and-month ID; only the latest score for that
+ID is eligible for outcome resolution and training. The export appends an
+outcome based on whether an invoice occurred after the scoring timestamp
+through day 90, and the trainer deduplicates by that ID so repeated exports do
+not multiply an example. The next training run includes observed outcomes as
+ordinary labeled examples. No-invoice outcomes are deferred if invoice account
+numbers or dates are missing. Account names, contact details, invoice numbers,
+and call text are not stored in this table. Prediction/outcome CSV staging
+objects expire after 90 days; BigQuery prediction history is retained for
+ongoing training.
 
 Check the generated example count, label balance, and cutoff span with:
 
@@ -288,7 +346,7 @@ accounts and adds a ranked review list with account names, estimated
 probabilities, a year-over-year decline score, and observable invoice/call
 activity signals.
 
-The list ranks accounts with an invoice baseline in the prior-year comparison
+The list ranks Accounts with an invoice baseline in the prior-year comparison
 period before accounts without one, then sorts each group by estimated risk.
 **High** is the top 10% of that ordering, **Monitor** is the next 20%, and
 **Lower** is the remainder. These are relative priority bands, not fixed
@@ -314,24 +372,28 @@ The model and endpoint can be overridden with
 `GoogleCloud__OpportunityExplanationLocation`.
 
 Sales Admins can select **Not risky** beside an account to submit a human
-correction. The API snapshots that account's numeric features from the displayed
+review. The API snapshots that account's numeric features from the displayed
 scoring run into `retention_training_feedback`; customer names and call text are
-not stored there. The next training run includes these as manually labeled
-not-at-risk examples in the final model with higher training weight, while
-keeping them out of historical holdout evaluation. The submitted run's ranking
-is unchanged; after retraining, reviewed accounts are ranked below unreviewed
-accounts. Corrections can help the model learn broader patterns but cannot
-guarantee how it will score other accounts.
-Before using feedback, rerun `provision-opportunity-insights.ps1` with the
-existing project settings so it creates the feedback table and grants the API
-write access only to that table. Rebuild and deploy the web app and training
-image to enable feedback end to end.
+not stored there. These reviews are low-weight guidance in the final model,
+not confirmed 90-day outcomes or proof that an account is safe. They are kept
+out of historical holdout evaluation and do not force reviewed accounts to the
+bottom of the ranking. Repeated predictions are compared with actual invoices
+only after their full 90-day window has elapsed, so a failed prediction can
+correct future model training without treating an admin review as ground truth.
+Before using feedback and prediction learning, rerun
+`provision-opportunity-insights.ps1` with the existing project settings so it
+creates both tables and grants the API write access only to the feedback table
+and the training identity write access only to the prediction table. Rebuild
+and deploy the web app, extraction worker, and training image to enable the
+workflow end to end.
 
 The extraction identity receives read-only Firestore access, permission to
 create and read staging objects and read bucket metadata for BigQuery loads,
 and write access to the BigQuery dataset through dataset-level `GRANT`
 statements. The API identity receives read access to that dataset plus
-write access only to the `retention_training_feedback` table, and
+write access only to the `retention_training_feedback` table, while the
+training identity receives table-level write access only to
+`retention_model_predictions`, and the API also receives
 permission to invoke and inspect the deployed job and use Vertex AI. Google
 Cloud currently applies the
 `roles/datastore.viewer` binding at project scope through the supported `gcloud`

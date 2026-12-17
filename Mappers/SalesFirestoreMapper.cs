@@ -70,6 +70,11 @@ internal static class SalesFirestoreMapper
         {
             customer.CustomerNumber = docIdNum;
         }
+        if (data.TryGetValue(nameof(SalesCustomer.IsDeleted), out var deletedObj) &&
+            deletedObj is bool isDeleted)
+        {
+            customer.IsDeleted = isDeleted;
+        }
 
         if (data.TryGetValue("CustomerName", out var nameObj) ||
             data.TryGetValue("customer_name", out nameObj) ||
@@ -240,6 +245,11 @@ internal static class SalesFirestoreMapper
         {
             if (prospObj is bool b) call.IsProspect = b;
             else if (bool.TryParse(prospObj?.ToString(), out var parsed)) call.IsProspect = parsed;
+        }
+        if (data.TryGetValue(nameof(SalesCall.IsDeleted), out var deletedObj) &&
+            deletedObj is bool isDeleted)
+        {
+            call.IsDeleted = isDeleted;
         }
 
         if (data.TryGetValue("CallDate", out var callDateObj) ||

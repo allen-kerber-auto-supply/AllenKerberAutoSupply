@@ -20,6 +20,9 @@ public sealed class FirestoreInvoiceMaintenanceRepository(
 
         foreach (var document in snapshot.Documents)
         {
+            if (document.TryGetValue(nameof(Invoice.IsDeleted), out bool isDeleted) && isDeleted)
+                continue;
+
             if (TryGetStoreNumber(document, out var storeNumber))
             {
                 storeNumbers.Add(storeNumber);
@@ -84,11 +87,16 @@ public sealed class FirestoreInvoiceMaintenanceRepository(
                 InvoiceNumberNormalizer.NormalizeForComparison(document.ConvertTo<Invoice>().InvoiceNumber),
                 normalized,
                 StringComparison.OrdinalIgnoreCase))
+            .Where(document => !document.ConvertTo<Invoice>().IsDeleted)
             .ToList();
 
         queryCache.Invalidate();
         foreach (var document in matches)
-            await document.Reference.DeleteAsync(cancellationToken: cancellationToken);
+            await document.Reference.UpdateAsync(new Dictionary<string, object>
+            {
+                [nameof(Invoice.IsDeleted)] = true,
+                [nameof(Invoice.UpdatedAt)] = FieldValue.ServerTimestamp
+            }, cancellationToken: cancellationToken);
 
         queryCache.Invalidate();
         await reconciliationStore.ReconcileStoreAsync(storeNumber, cancellationToken);
@@ -115,6 +123,7 @@ public sealed class FirestoreInvoiceMaintenanceRepository(
             PaymentMethod = (paymentMethod ?? string.Empty).Trim(),
             EmployeeNumber = employeeId,
             PoNumber = (poNumber ?? string.Empty).Trim(),
+            IsDeleted = false
         };
 
         queryCache.Invalidate();
@@ -126,7 +135,8 @@ public sealed class FirestoreInvoiceMaintenanceRepository(
         await docRef.UpdateAsync(new Dictionary<string, object>
         {
             { nameof(Invoice.HasImages), imageLookup.Pages.Count > 0 || imageObjectName.Length > 0 },
-            { nameof(Invoice.ImageObjectName), imageObjectName }
+            { nameof(Invoice.ImageObjectName), imageObjectName },
+            { nameof(Invoice.UpdatedAt), FieldValue.ServerTimestamp }
         }, cancellationToken: cancellationToken);
 
         queryCache.Invalidate();
@@ -264,7 +274,8 @@ public sealed class FirestoreInvoiceMaintenanceRepository(
                     EmployeeNumber = item.Record.EmployeeId,
                     PoNumber = (item.Record.PoNumber ?? string.Empty).Trim(),
                     HasImages = lookup.Pages.Count > 0 || imageObjectName.Length > 0,
-                    ImageObjectName = imageObjectName
+                    ImageObjectName = imageObjectName,
+                    IsDeleted = false
                 };
 
                 transaction.Set(item.InvoiceReference, invoice, SetOptions.Overwrite);
@@ -280,7 +291,7 @@ public sealed class FirestoreInvoiceMaintenanceRepository(
         var docRef = firestore.Collection("invoices").Document(docId);
 
         var existing = await docRef.GetSnapshotAsync(cancellationToken);
-        if (existing.Exists)
+        if (existing.Exists && !existing.ConvertTo<Invoice>().IsDeleted)
             return false;
 
         return await UpsertInvoiceDataAsync(customerNumber, normalized, invoiceDate, invoiceAmount, transactionType, employeeId, storeNumber, paymentMethod, poNumber, cancellationToken);

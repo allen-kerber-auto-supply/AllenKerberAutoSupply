@@ -60,7 +60,8 @@ public sealed class VertexRetentionTrainingJobOrchestrator(
                                 new EnvVar { Name = "BIGQUERY_DATASET", Value = settings.BigQueryDataset },
                                 new EnvVar { Name = "TRAINING_TABLE", Value = "retention_training_examples" },
                                 new EnvVar { Name = "SCORING_TABLE", Value = "retention_scoring_features" },
-                                new EnvVar { Name = "FEEDBACK_TABLE", Value = "retention_training_feedback" }
+                                new EnvVar { Name = "FEEDBACK_TABLE", Value = "retention_training_feedback" },
+                                new EnvVar { Name = "PREDICTIONS_TABLE", Value = "retention_model_predictions" }
                             }
                         }
                     }

@@ -173,6 +173,47 @@ internal sealed class RetentionTrainingDatasetBuilder
             .ToArray();
     }
 
+    public IReadOnlyList<RetentionModelPredictionOutcome> ResolveMaturedPredictionOutcomes(
+        IReadOnlyCollection<RetentionModelPrediction> predictions,
+        IReadOnlyCollection<RetentionInvoiceEvent> invoices,
+        DateTimeOffset observedThrough,
+        bool invoiceHistoryIsComplete,
+        string resolvedByRunId)
+    {
+        var invoicesByCustomer = invoices
+            .GroupBy(invoice => invoice.CustomerNumber)
+            .ToDictionary(
+                group => group.Key,
+                group => new InvoiceHistory(group));
+
+        return predictions
+            .Select(prediction =>
+            {
+                var labelWindowEnd = prediction.SnapshotTime.AddDays(LabelWindowDays);
+                var observedWindowEnd = observedThrough < labelWindowEnd
+                    ? observedThrough
+                    : labelWindowEnd;
+                var hadInvoice = invoicesByCustomer.TryGetValue(
+                                     prediction.CustomerNumber,
+                                     out var history)
+                                 && observedWindowEnd > prediction.SnapshotTime
+                                 && history.HasInvoiceAfter(prediction.SnapshotTime, observedWindowEnd);
+                var noInvoiceWindowComplete =
+                    labelWindowEnd <= observedThrough && invoiceHistoryIsComplete;
+                return hadInvoice || noInvoiceWindowComplete
+                    ? new RetentionModelPredictionOutcome(
+                        prediction,
+                        !hadInvoice,
+                        observedThrough,
+                        resolvedByRunId)
+                    : null;
+            })
+            .OfType<RetentionModelPredictionOutcome>()
+            .OrderBy(outcome => outcome.Prediction.SnapshotTime)
+            .ThenBy(outcome => outcome.Prediction.CustomerNumber)
+            .ToArray();
+    }
+
     private static DateTimeOffset StartOfMonth(DateTimeOffset value) =>
         new(value.Year, value.Month, 1, 0, 0, 0, TimeSpan.Zero);
 
@@ -333,3 +374,27 @@ internal sealed record RetentionScoringFeature(
     long OtherClosedCallCountLast90Days,
     long OtherClosedCallCountSamePeriodLastYear,
     double? AverageCallDurationMinutesLast90Days);
+
+internal sealed record RetentionModelPrediction(
+    string PredictionId,
+    string ModelRunId,
+    DateTimeOffset SnapshotTime,
+    int CustomerNumber,
+    int ComparisonWindowDays,
+    long InvoiceCountLast90Days,
+    long InvoiceCountSamePeriodLastYear,
+    double InvoiceAmountLast90Days,
+    double InvoiceAmountSamePeriodLastYear,
+    int DaysSinceLastInvoice,
+    long CompletedCallCountLast90Days,
+    long CompletedCallCountSamePeriodLastYear,
+    long OtherClosedCallCountLast90Days,
+    long OtherClosedCallCountSamePeriodLastYear,
+    double? AverageCallDurationMinutesLast90Days,
+    double EstimatedRisk);
+
+internal sealed record RetentionModelPredictionOutcome(
+    RetentionModelPrediction Prediction,
+    bool AtRisk90d,
+    DateTimeOffset RecordedAt,
+    string ResolvedByRunId);

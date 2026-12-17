@@ -11,35 +11,6 @@
     </div>
   </div>
 
-  <section class="card export-card"
-    *ngIf="isAdmin && !trainingStatus?.metrics?.scoringSnapshotTime && status?.state !== 'succeeded'">
-    <div class="export-copy">
-      <p class="eyebrow">Data Pipeline</p>
-      <h2>Prepare a Fresh Data Snapshot</h2>
-      <p>Run the export job to refresh invoice and sales-call features for review.</p>
-      <p class="export-success" role="status" *ngIf="status?.state === 'succeeded'">
-        Export Succeeded
-      </p>
-      <p class="export-error" role="alert" *ngIf="error || status?.error">
-        {{ error || status?.error }}
-      </p>
-    </div>
-
-    <div class="export-actions">
-      <button
-        type="button"
-        class="button primary export-button"
-        [disabled]="startingExport || status?.state === 'running'"
-        (click)="startExport()">
-        <span class="export-spinner" *ngIf="startingExport || status?.state === 'running'" aria-hidden="true"></span>
-        <svg viewBox="0 0 20 20" aria-hidden="true" *ngIf="!startingExport && status?.state !== 'running'">
-          <path d="M6.5 4.7a1 1 0 0 1 1.5-.86l8.1 5a1.35 1.35 0 0 1 0 2.3l-8.1 5a1 1 0 0 1-1.5-.86V4.7Z" />
-        </svg>
-        <span>{{ startingExport ? 'Starting…' : status?.state === 'running' ? 'Export Running…' : 'Run Export Data' }}</span>
-      </button>
-    </div>
-  </section>
-
   <ng-template #rankingDetails>
     <details class="training-evaluation" *ngIf="trainingStatus?.metrics as metrics">
       <summary>
@@ -47,7 +18,10 @@
         <span class="training-evaluation-preview">
           {{ metrics.trainingExamples | number }} past customer records used
           <span *ngIf="metrics.manualFeedbackExamples">
-            · {{ metrics.manualFeedbackExamples | number }} reviewed corrections
+            · {{ metrics.manualFeedbackExamples | number }} low-weight reviews
+          </span>
+          <span *ngIf="metrics.predictionOutcomeExamples">
+            · {{ metrics.predictionOutcomeExamples | number }} observed prediction outcomes
           </span>
         </span>
       </summary>
@@ -93,8 +67,11 @@
           We learned from earlier customer activity and checked those patterns against what customers did later.
           We left out overlapping time periods so the same future invoice activity was not counted twice.
           <span *ngIf="metrics.manualFeedbackExamples">
-            The current ranking also uses {{ metrics.manualFeedbackExamples | number }} Sales-reviewed accounts,
-            which were kept separate from that historical check.
+            Sales Admin reviews are low-weight guidance, not confirmed outcomes or proof an account is safe.
+          </span>
+          <span *ngIf="metrics.predictionOutcomeExamples">
+            The model also learned from {{ metrics.predictionOutcomeExamples | number }} earlier predictions
+            with an observed invoice return or completed 90-day no-invoice window.
           </span>
         </p>
 
@@ -175,7 +152,7 @@
       <div>
         <p class="eyebrow">Vertex AI Batch Scoring</p>
         <h2>Generate a Year-Over-Year Ranking</h2>
-        <p>Fit on all labeled history, then rank accounts by estimated 90-day inactivity risk and show year-over-year declines.</p>
+        <p>Refresh changed invoice and sales-call data, then fit on all labeled history and rank accounts by estimated 90-day inactivity risk.</p>
       </div>
     </div>
 
@@ -183,12 +160,21 @@
       <button
         type="button"
         class="button primary"
-        *ngIf="!awaitingExportForRanking"
-        [disabled]="startingTraining || trainingStatus && !trainingStatus.isDone || status?.state === 'running'"
+        [disabled]="startingTraining || startingExport || awaitingExportForRanking || trainingStatus && !trainingStatus.isDone"
         (click)="startRetentionTraining()">
-        <span class="training-spinner" *ngIf="startingTraining" aria-hidden="true"></span>
-        <span>{{ startingTraining ? 'Starting…' : trainingStatus && !trainingStatus.isDone ? 'Training…' : trainingStatus?.isDone ? 'Generate again' : 'Generate Rankings' }}</span>
+        <span class="training-spinner" *ngIf="startingTraining || startingExport || awaitingExportForRanking" aria-hidden="true"></span>
+        <span>{{ startingExport || awaitingExportForRanking ? 'Updating data…' : startingTraining ? 'Starting…' : trainingStatus && !trainingStatus.isDone ? 'Training…' : trainingStatus?.isDone ? 'Generate again' : 'Generate Rankings' }}</span>
       </button>
+      <div
+        class="training-run-status is-running"
+        *ngIf="startingExport || awaitingExportForRanking"
+        role="status"
+        aria-live="polite">
+        <span class="training-run-state">
+          <span class="training-spinner" aria-hidden="true"></span>
+          Updating accumulated invoice and sales-call data before ranking
+        </span>
+      </div>
       <div
         class="training-run-status"
         *ngIf="trainingStatus"
@@ -232,23 +218,8 @@
           <div>
             <p class="eyebrow">Current Account Ranking</p>
             <h3>Customer Risk and Year-Over-Year Activity</h3>
-            <div class="snapshot-refresh-row" *ngIf="metrics.scoringSnapshotTime">
-              <p>Snapshot {{ metrics.scoringSnapshotTime | date:'medium' }}</p>
-              <button
-                type="button"
-                class="button secondary refresh-button snapshot-refresh-button"
-                [disabled]="startingExport || status?.state === 'running'"
-                (click)="refreshSnapshot()">
-                <svg viewBox="0 0 24 24" aria-hidden="true"
-                  [class.is-loading]="startingExport || status?.state === 'running'">
-                  <path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4" />
-                </svg>
-                <span>{{ startingExport || status?.state === 'running' ? 'Refreshing…' : 'Refresh Data' }}</span>
-              </button>
-            </div>
-            <p class="snapshot-export-error" role="alert"
-              *ngIf="metrics.scoringSnapshotTime && (error || status?.error)">
-              {{ error || status?.error }}
+            <p class="snapshot-time" *ngIf="metrics.scoringSnapshotTime">
+              Snapshot {{ metrics.scoringSnapshotTime | date:'medium' }}
             </p>
             <p *ngIf="metrics.currentPeriodStart && metrics.priorYearPeriodStart && metrics.priorYearPeriodEnd">
               Comparing {{ metrics.currentPeriodStart | date:'MM/dd/yyyy' }}–{{ metrics.scoringSnapshotTime | date:'MM/dd/yyyy' }}
@@ -301,22 +272,22 @@
                     class="priority-pill"
                     [class.priority-high]="customer.priority === 'high'"
                     [class.priority-monitor]="customer.priority === 'monitor'"
-                    [class.priority-lower]="customer.priority === 'lower' && !customer.reviewedNotRisky"
-                    [class.priority-reviewed]="customer.reviewedNotRisky">
+                    [class.priority-lower]="customer.priority === 'lower'">
                     {{
-                      customer.reviewedNotRisky
-                        ? 'Not Risky'
-                        : customer.priority === 'high'
-                          ? 'High'
-                          : customer.priority === 'monitor'
-                            ? 'Monitor'
-                            : 'Lower'
+                      customer.priority === 'high'
+                        ? 'High'
+                        : customer.priority === 'monitor'
+                          ? 'Monitor'
+                          : 'Lower'
                     }}
                   </span>
                 </td>
                 <td>
                   <strong>{{ customer.customerName }}</strong>
-                  <small>Account #{{ customer.customerNumber }} · Rank {{ customer.rank }}</small>
+                  <small>
+                    Account #{{ customer.customerNumber }} · Rank {{ customer.rank }}
+                    <span *ngIf="customer.reviewedNotRisky"> · Admin review recorded</span>
+                  </small>
                 </td>
                 <td class="risk-score" *ngIf="metrics.modelTrained !== false">
                   {{ customer.estimatedRisk | percent:'1.0-1' }}
@@ -354,7 +325,7 @@
                   <small
                     class="feedback-saved"
                     *ngIf="customer.reviewedNotRisky || savedNotRiskyFeedback.has(feedbackKey(customer.customerNumber, metrics.scoringSnapshotTime))">
-                    {{ customer.reviewedNotRisky ? 'Applied to this ranking' : 'Added to next training run' }}
+                    {{ customer.reviewedNotRisky ? 'Review recorded as a low-weight signal' : 'Added to next training run' }}
                   </small>
                   <small class="feedback-error" role="alert" *ngIf="notRiskyFeedbackErrors.get(feedbackKey(customer.customerNumber, metrics.scoringSnapshotTime)) as feedbackError">
                     {{ feedbackError }}
@@ -376,9 +347,11 @@
           </span>
           <span *ngIf="metrics.modelTrained !== false">
             Estimated risk is the model's probability of no invoice in the 90 days after scoring.
-            Accounts marked not risky by Sales Admin rank below all unreviewed accounts. Otherwise,
-            accounts with a prior-year invoice baseline rank before accounts without one; within each
-            group, higher estimated risk ranks first. Reviews are kept for future training runs.
+            Accounts with a prior-year invoice baseline rank before accounts without one; within each
+            group, higher estimated risk ranks first. A Sales Admin's “Not Risky” review is lower-weight
+            guidance for future training, does not change this ranking, and is not proof the account is safe.
+            An invoice return within the 90-day window corrects the prediction at the next export; no-invoice
+            outcomes are used only after the full window is observed.
             A purged time-based holdout checks performance on later periods, but the available history
             is limited and probabilities are not guaranteed to be calibrated. Priority bands are relative ranks, not fixed
             probability cutoffs. Review the activity signals and customer context before taking action.

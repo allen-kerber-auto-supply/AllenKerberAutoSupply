@@ -299,6 +299,8 @@ if ($DryRun) {
         $hasOpportunityLifecycleRule = $false
         $hasRetentionCsvLifecycleRule = $false
         $hasRetentionScoringLifecycleRule = $false
+        $hasRetentionOutcomesLifecycleRule = $false
+        $hasSourceDeltasLifecycleRule = $false
         $hasManagedLifecycleRule = $false
         foreach ($rule in $existingLifecycleRules) {
             $matchesPrefix = @($rule.condition.matchesPrefix)
@@ -311,14 +313,20 @@ if ($DryRun) {
                 if ($matchesPrefix -contains 'retention-scoring-features/') {
                     $hasRetentionScoringLifecycleRule = $true
                 }
+                if ($matchesPrefix -contains 'retention-outcomes/') {
+                    $hasRetentionOutcomesLifecycleRule = $true
+                }
+                if ($matchesPrefix -contains 'opportunity-source-deltas/') {
+                    $hasSourceDeltasLifecycleRule = $true
+                }
             }
         }
-        if ($hasOpportunityLifecycleRule -and $hasRetentionCsvLifecycleRule -and $hasRetentionScoringLifecycleRule) {
+        if ($hasOpportunityLifecycleRule -and $hasRetentionCsvLifecycleRule -and $hasRetentionScoringLifecycleRule -and $hasRetentionOutcomesLifecycleRule -and $hasSourceDeltasLifecycleRule) {
             $setBucketLifecycle = $false
         } elseif ($existingLifecycleRules.Count -eq 0 -or ($existingLifecycleRules.Count -eq 1 -and $hasManagedLifecycleRule)) {
             $setBucketLifecycle = $true
         } else {
-            throw "Bucket '$BucketName' already has other lifecycle rules. Merge the 90-day opportunity-features/, retention-training/, and retention-scoring-features/ prefixes without replacing existing rules, then rerun."
+            throw "Bucket '$BucketName' already has other lifecycle rules. Merge the 90-day opportunity-features/, retention-training/, retention-scoring-features/, retention-outcomes/, and opportunity-source-deltas/ prefixes without replacing existing rules, then rerun."
         }
         Invoke-Gcloud @(
             'storage', 'buckets', 'update', "gs://$BucketName",
@@ -339,9 +347,9 @@ if ($DryRun) {
     }
 }
 
-$lifecycleJson = '{"rule":[{"action":{"type":"Delete"},"condition":{"age":90,"matchesPrefix":["opportunity-features/","retention-training/","retention-scoring-features/"]}}]}'
+$lifecycleJson = '{"rule":[{"action":{"type":"Delete"},"condition":{"age":90,"matchesPrefix":["opportunity-features/","retention-training/","retention-scoring-features/","retention-outcomes/","opportunity-source-deltas/"]}}]}'
 if ($DryRun) {
-    Write-Output "DRY RUN: configure deletion of opportunity-features/, retention-training/, and retention-scoring-features/ staging objects after 90 days."
+    Write-Output "DRY RUN: configure deletion of opportunity-features/, retention-training/, retention-scoring-features/, retention-outcomes/, and opportunity-source-deltas/ staging objects after 90 days."
 } elseif ($setBucketLifecycle) {
     $lifecyclePath = Join-Path ([System.IO.Path]::GetTempPath()) "opportunity-bucket-lifecycle-$([guid]::NewGuid().ToString('N')).json"
     try {
@@ -358,7 +366,7 @@ if ($DryRun) {
         }
     }
 } else {
-    Write-Output "The staging bucket already has the required 90-day lifecycle rules for export and retention CSVs."
+    Write-Output "The staging bucket already has the required 90-day lifecycle rules for export, retention, and source-delta CSVs."
 }
 
 if ($DryRun) {
@@ -414,6 +422,72 @@ Invoke-Bq @(
     $feedbackTableDdl
 )
 
+$predictionTableIdentifier = '`' + $ProjectId + '.' + $DatasetId + '.retention_model_predictions`'
+$predictionTableDdl = "CREATE TABLE IF NOT EXISTS $predictionTableIdentifier (" +
+    'prediction_id STRING, ' +
+    'model_run_id STRING, ' +
+    'snapshot_time TIMESTAMP, ' +
+    'customer_number INT64, ' +
+    'comparison_window_days INT64, ' +
+    'invoice_count_last_90_days INT64, ' +
+    'invoice_count_same_period_last_year INT64, ' +
+    'invoice_amount_last_90_days FLOAT64, ' +
+    'invoice_amount_same_period_last_year FLOAT64, ' +
+    'days_since_last_invoice INT64, ' +
+    'completed_call_count_last_90_days INT64, ' +
+    'completed_call_count_same_period_last_year INT64, ' +
+    'other_closed_call_count_last_90_days INT64, ' +
+    'other_closed_call_count_same_period_last_year INT64, ' +
+    'average_call_duration_minutes_last_90_days FLOAT64, ' +
+    'estimated_risk FLOAT64, ' +
+    'outcome_at_risk_90d BOOL, ' +
+    'recorded_at TIMESTAMP, ' +
+    'resolved_by_run_id STRING) ' +
+    'PARTITION BY DATE(snapshot_time) ' +
+    'CLUSTER BY prediction_id, customer_number'
+Invoke-Bq @(
+    'query',
+    '--use_legacy_sql=false',
+    '--location', $Region,
+    '--project_id', $ProjectId,
+    $predictionTableDdl
+)
+
+$sourceMirrorTableIdentifier = '`' + $ProjectId + '.' + $DatasetId + '.opportunity_source_mirror`'
+$sourceMirrorTableDdl = "CREATE TABLE IF NOT EXISTS $sourceMirrorTableIdentifier (" +
+    'source_collection STRING NOT NULL, ' +
+    'document_key_hash STRING NOT NULL, ' +
+    'updated_at TIMESTAMP NOT NULL, ' +
+    'is_deleted BOOL NOT NULL, ' +
+    'customer_number INT64, ' +
+    'customer_name STRING, ' +
+    'invoice_date TIMESTAMP, ' +
+    'invoice_amount FLOAT64, ' +
+    'account_name STRING, ' +
+    'call_date TIMESTAMP, ' +
+    'call_status INT64, ' +
+    'call_duration INT64) ' +
+    'CLUSTER BY source_collection, customer_number, document_key_hash'
+Invoke-Bq @(
+    'query',
+    '--use_legacy_sql=false',
+    '--location', $Region,
+    '--project_id', $ProjectId,
+    $sourceMirrorTableDdl
+)
+
+$exportCheckpointTableIdentifier = '`' + $ProjectId + '.' + $DatasetId + '.opportunity_export_checkpoints`'
+$exportCheckpointTableDdl = "CREATE TABLE IF NOT EXISTS $exportCheckpointTableIdentifier (" +
+    'source_collection STRING NOT NULL, ' +
+    'checkpoint_time TIMESTAMP NOT NULL)'
+Invoke-Bq @(
+    'query',
+    '--use_legacy_sql=false',
+    '--location', $Region,
+    '--project_id', $ProjectId,
+    $exportCheckpointTableDdl
+)
+
 Ensure-ServiceAccount -AccountId $ExtractorServiceAccount -DisplayName 'Opportunity data extraction job'
 Ensure-ServiceAccount -AccountId $TrainingServiceAccount -DisplayName 'Vertex AI retention model training job'
 if ($apiAccountId) {
@@ -456,6 +530,15 @@ Invoke-Bq @(
     '--location', $Region,
     '--project_id', $ProjectId,
     $trainingDatasetGrant
+)
+$trainingPredictionsGrant = 'GRANT `roles/bigquery.dataEditor` ON TABLE ' +
+    $predictionTableIdentifier + ' TO ' + $trainingPrincipal
+Invoke-Bq @(
+    'query',
+    '--use_legacy_sql=false',
+    '--location', $Region,
+    '--project_id', $ProjectId,
+    $trainingPredictionsGrant
 )
 
 Invoke-Gcloud @(

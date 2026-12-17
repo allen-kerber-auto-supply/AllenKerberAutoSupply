@@ -74,11 +74,12 @@ public sealed class FirestoreInvoiceImageRepository(
         // Also check if the invoice record in 'invoices' has a StoreNumber
         var invQuery = await firestore.Collection("invoices")
             .WhereEqualTo(nameof(Invoice.InvoiceNumber), normalized)
-            .Limit(1)
             .GetSnapshotAsync(cancellationToken);
-        if (invQuery.Count > 0)
+        var inv = invQuery.Documents
+            .Select(document => document.ConvertTo<Invoice>())
+            .FirstOrDefault(invoice => !invoice.IsDeleted);
+        if (inv is not null)
         {
-            var inv = invQuery.Documents[0].ConvertTo<Invoice>();
             if (inv.StoreNumber > 0 && inv.StoreNumber != storeNumber)
             {
                 var storeLookup = await GetInvoiceImageLookupAsync(invoiceNumber!, inv.StoreNumber, cancellationToken);
@@ -253,7 +254,7 @@ public sealed class FirestoreInvoiceImageRepository(
         {
             string invoiceDocId = $"{storeNumber}_{normalized}";
             var invoiceDoc = await firestore.Collection("invoices").Document(invoiceDocId).GetSnapshotAsync(cancellationToken);
-            if (!invoiceDoc.Exists)
+            if (!invoiceDoc.Exists || invoiceDoc.ConvertTo<Invoice>().IsDeleted)
             {
                 throw new InvalidOperationException($"Invoice {normalized} for store {storeNumber} does not exist.");
             }
@@ -266,17 +267,22 @@ public sealed class FirestoreInvoiceImageRepository(
         var directInvoiceDocument = invoiceCollection.Document(imageDocId);
         DocumentReference? invoiceDocumentReference = directInvoiceDocument;
         var directInvoiceSnapshot = await directInvoiceDocument.GetSnapshotAsync(cancellationToken);
-        if (!directInvoiceSnapshot.Exists)
+        if (!directInvoiceSnapshot.Exists || directInvoiceSnapshot.ConvertTo<Invoice>().IsDeleted)
         {
             var storeInvoices = await invoiceCollection
                 .WhereEqualTo(nameof(Invoice.StoreNumber), storeNumber)
                 .GetSnapshotAsync(cancellationToken);
             var normalizedInvoiceNumber = InvoiceNumberNormalizer.NormalizeForComparison(normalized);
             invoiceDocumentReference = storeInvoices.Documents
-                .FirstOrDefault(document => string.Equals(
-                    InvoiceNumberNormalizer.NormalizeForComparison(document.ConvertTo<Invoice>().InvoiceNumber),
-                    normalizedInvoiceNumber,
-                    StringComparison.OrdinalIgnoreCase))
+                .FirstOrDefault(document =>
+                {
+                    var invoice = document.ConvertTo<Invoice>();
+                    return !invoice.IsDeleted &&
+                        string.Equals(
+                            InvoiceNumberNormalizer.NormalizeForComparison(invoice.InvoiceNumber),
+                            normalizedInvoiceNumber,
+                            StringComparison.OrdinalIgnoreCase);
+                })
                 ?.Reference;
         }
 
@@ -301,7 +307,8 @@ public sealed class FirestoreInvoiceImageRepository(
                 var invoiceSnapshot = invoiceDocumentReference is null
                     ? null
                     : await transaction.GetSnapshotAsync(invoiceDocumentReference);
-                var hasInvoice = invoiceSnapshot?.Exists == true;
+                var hasInvoice = invoiceSnapshot?.Exists == true &&
+                    !invoiceSnapshot.ConvertTo<Invoice>().IsDeleted;
                 var lookup = MergeInvoiceImageLookups(matchingImages, storeNumber, normalized, bucketName, resolvedContentType);
 
                 bool isSameUploadSession = !string.IsNullOrWhiteSpace(uploadSessionId) &&
@@ -372,12 +379,15 @@ public sealed class FirestoreInvoiceImageRepository(
                 transaction.Set(docRef, lookup, SetOptions.Overwrite);
                 DeleteDuplicateImageDocuments(transaction, matchingImages, docRef);
 
-                if (invoiceDocumentReference is not null && invoiceSnapshot?.Exists == true)
+                if (invoiceDocumentReference is not null &&
+                    invoiceSnapshot?.Exists == true &&
+                    !invoiceSnapshot.ConvertTo<Invoice>().IsDeleted)
                 {
                     transaction.Update(invoiceDocumentReference, new Dictionary<string, object>
                     {
                         { nameof(Invoice.HasImages), true },
-                        { nameof(Invoice.ImageObjectName), finalObjectName }
+                        { nameof(Invoice.ImageObjectName), finalObjectName },
+                        { nameof(Invoice.UpdatedAt), FieldValue.ServerTimestamp }
                     });
                 }
             }, cancellationToken: cancellationToken);
@@ -621,15 +631,23 @@ public sealed class FirestoreInvoiceImageRepository(
             .WhereEqualTo(nameof(Invoice.StoreNumber), storeNumber)
             .GetSnapshotAsync(cancellationToken);
         var currentInvoiceDocument = invoiceSnapshot.Documents.FirstOrDefault(document =>
-            string.Equals(
-                InvoiceNumberNormalizer.NormalizeForComparison(document.ConvertTo<Invoice>().InvoiceNumber),
-                InvoiceNumberNormalizer.NormalizeForComparison(current),
-                StringComparison.OrdinalIgnoreCase));
+        {
+            var invoice = document.ConvertTo<Invoice>();
+            return !invoice.IsDeleted &&
+                string.Equals(
+                    InvoiceNumberNormalizer.NormalizeForComparison(invoice.InvoiceNumber),
+                    InvoiceNumberNormalizer.NormalizeForComparison(current),
+                    StringComparison.OrdinalIgnoreCase);
+        });
         var replacementInvoiceDocument = invoiceSnapshot.Documents.FirstOrDefault(document =>
-            string.Equals(
-                InvoiceNumberNormalizer.NormalizeForComparison(document.ConvertTo<Invoice>().InvoiceNumber),
-                InvoiceNumberNormalizer.NormalizeForComparison(replacement),
-                StringComparison.OrdinalIgnoreCase));
+        {
+            var invoice = document.ConvertTo<Invoice>();
+            return !invoice.IsDeleted &&
+                string.Equals(
+                    InvoiceNumberNormalizer.NormalizeForComparison(invoice.InvoiceNumber),
+                    InvoiceNumberNormalizer.NormalizeForComparison(replacement),
+                    StringComparison.OrdinalIgnoreCase);
+        });
         lookup.HasInvoice = replacementInvoiceDocument is not null;
         await firestore.RunTransactionAsync(async transaction =>
         {
@@ -650,7 +668,8 @@ public sealed class FirestoreInvoiceImageRepository(
             await currentInvoiceDocument.Reference.UpdateAsync(new Dictionary<string, object>
             {
                 { nameof(Invoice.HasImages), false },
-                { nameof(Invoice.ImageObjectName), string.Empty }
+                { nameof(Invoice.ImageObjectName), string.Empty },
+                { nameof(Invoice.UpdatedAt), FieldValue.ServerTimestamp }
             }, cancellationToken: cancellationToken);
         }
 
@@ -659,7 +678,8 @@ public sealed class FirestoreInvoiceImageRepository(
             await replacementInvoiceDocument.Reference.UpdateAsync(new Dictionary<string, object>
             {
                 { nameof(Invoice.HasImages), lookup.HasInvoice },
-                { nameof(Invoice.ImageObjectName), lookup.HasInvoice ? lookup.ObjectName : string.Empty }
+                { nameof(Invoice.ImageObjectName), lookup.HasInvoice ? lookup.ObjectName : string.Empty },
+                { nameof(Invoice.UpdatedAt), FieldValue.ServerTimestamp }
             }, cancellationToken: cancellationToken);
         }
 

@@ -231,6 +231,8 @@ export interface RetentionTrainingMetrics {
   scoringMethodDescription?: string | null;
   evaluationMethod?: string | null;
   manualFeedbackExamples?: number;
+  predictionOutcomeExamples?: number;
+  predictionsPersisted?: number;
   customersScored?: number;
   decliningCustomerCount?: number;
   highPriorityCustomerCount?: number;

@@ -62,7 +62,10 @@ public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore, Invoi
                     .WhereGreaterThanOrEqualTo(nameof(Invoice.InvoiceDate), startTimestamp)
                     .WhereLessThanOrEqualTo(nameof(Invoice.InvoiceDate), endTimestamp)
                     .GetSnapshotAsync(cancellationToken);
-                return (IReadOnlyList<Invoice>)snapshot.Documents.Select(document => document.ConvertTo<Invoice>()).ToArray();
+                return (IReadOnlyList<Invoice>)snapshot.Documents
+                    .Select(document => document.ConvertTo<Invoice>())
+                    .Where(invoice => !invoice.IsDeleted)
+                    .ToArray();
             },
             cancellationToken);
     }
@@ -86,7 +89,9 @@ public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore, Invoi
                     var snapshot = await firestore.Collection("invoices")
                         .WhereIn(nameof(Invoice.CustomerNumber), customerChunk.Cast<object>())
                         .GetSnapshotAsync(cancellationToken);
-                    invoices.AddRange(snapshot.Documents.Select(document => document.ConvertTo<Invoice>()));
+                    invoices.AddRange(snapshot.Documents
+                        .Select(document => document.ConvertTo<Invoice>())
+                        .Where(invoice => !invoice.IsDeleted));
                 }
 
                 return (IReadOnlyList<Invoice>)invoices;
@@ -111,6 +116,7 @@ public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore, Invoi
                 var snapshot = await query.GetSnapshotAsync(cancellationToken);
                 var invoices = snapshot.Documents
                     .Select(d => d.ConvertTo<Invoice>())
+                    .Where(invoice => !invoice.IsDeleted)
                     .Where(InvoiceRules.IsChargeInvoice)
                     .Where(invoice => invoice.InvoiceNumber.Contains(raw, StringComparison.OrdinalIgnoreCase))
                     .ToList();
@@ -141,6 +147,7 @@ public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore, Invoi
                 var snapshot = await query.GetSnapshotAsync(cancellationToken);
                 var invoices = snapshot.Documents
                     .Select(d => d.ConvertTo<Invoice>())
+                    .Where(invoice => !invoice.IsDeleted)
                     .Where(InvoiceRules.IsChargeInvoice)
                     .Where(invoice => invoice.InvoiceNumber.Contains(raw, StringComparison.OrdinalIgnoreCase))
                     .ToList();
@@ -167,6 +174,7 @@ public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore, Invoi
                 var snapshot = await query.GetSnapshotAsync(cancellationToken);
                 var invoices = snapshot.Documents
                     .Select(document => document.ConvertTo<Invoice>())
+                    .Where(invoice => !invoice.IsDeleted)
                     .Where(InvoiceRules.IsChargeInvoice)
                     .ToList();
 
@@ -217,6 +225,9 @@ public sealed class FirestoreInvoiceQueryRepository(FirestoreDb firestore, Invoi
         foreach (var doc in snapshots.SelectMany(snapshot => snapshot.Documents))
         {
             var invoice = doc.ConvertTo<Invoice>();
+            if (invoice.IsDeleted)
+                continue;
+
             results.Add(new StatementInvoiceItem
             {
                 InvoiceNumber = invoice.InvoiceNumber,

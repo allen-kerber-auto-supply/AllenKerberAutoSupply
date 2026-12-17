@@ -37,6 +37,8 @@ public sealed record RetentionTrainingMetrics(
     public string? ScoringMethodDescription { get; init; }
     public string? EvaluationMethod { get; init; }
     public int ManualFeedbackExamples { get; init; }
+    public int PredictionOutcomeExamples { get; init; }
+    public int PredictionsPersisted { get; init; }
     public int? CustomersScored { get; init; }
     public int? DecliningCustomerCount { get; init; }
     public int? HighPriorityCustomerCount { get; init; }

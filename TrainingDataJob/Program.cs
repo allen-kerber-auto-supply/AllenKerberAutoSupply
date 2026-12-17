@@ -13,10 +13,19 @@ var firestore = new FirestoreDbBuilder
     ProjectId = projectId,
     DatabaseId = databaseId
 }.Build();
-var exporter = new FirestoreOpportunityDataExporter(
+var storage = StorageClient.Create();
+var bigQuery = BigQueryClient.Create(projectId);
+var sourceMirror = new OpportunitySourceMirror(
     firestore,
-    StorageClient.Create(),
-    BigQueryClient.Create(projectId),
+    storage,
+    bigQuery,
+    projectId,
+    bucketName,
+    datasetId);
+var exporter = new FirestoreOpportunityDataExporter(
+    sourceMirror,
+    storage,
+    bigQuery,
     projectId,
     bucketName,
     datasetId);

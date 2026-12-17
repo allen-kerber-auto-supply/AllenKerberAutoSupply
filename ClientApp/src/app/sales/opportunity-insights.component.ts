@@ -26,7 +26,6 @@ export class OpportunityInsightsComponent implements OnInit, OnDestroy {
   status: OpportunityExportStatus | null = null;
   startingExport = false;
   loadingStatus = false;
-  error = '';
   trainingJobName = '';
   trainingStatus: RetentionTrainingStatus | null = null;
   showAllRiskCustomers = false;
@@ -41,6 +40,24 @@ export class OpportunityInsightsComponent implements OnInit, OnDestroy {
   ngOnInit() {
     if (!this.isAdmin) return;
 
+    if (localStorage.getItem('rankingExportPending') === 'true') {
+      this.awaitingExportForRanking = true;
+      this.operationName = localStorage.getItem('rankingExportOperationName') || '';
+      if (this.operationName) {
+        this.status = {
+          operationName: this.operationName,
+          isDone: false,
+          state: 'running'
+        };
+        this.refreshStatus();
+      } else {
+        this.clearPendingExport();
+        this.awaitingExportForRanking = false;
+        this.trainingError = 'The data export status could not be restored. Generate rankings again to retry.';
+      }
+      return;
+    }
+
     this.trainingJobName = localStorage.getItem('retentionTrainingJobName') || '';
     if (this.trainingJobName) this.refreshTrainingStatus(true);
   }
@@ -50,73 +67,85 @@ export class OpportunityInsightsComponent implements OnInit, OnDestroy {
     this.clearTrainingPoll();
   }
 
-  startExport() {
-    if (this.startingExport || this.status?.state === 'running') return;
-
+  private startExportForRanking() {
     this.clearExportPoll();
     this.startingExport = true;
+    this.awaitingExportForRanking = true;
     this.operationName = '';
     this.status = null;
-    this.error = '';
+    localStorage.setItem('rankingExportPending', 'true');
+    localStorage.removeItem('rankingExportOperationName');
     this.salesService.startOpportunityExport().subscribe({
       next: result => {
         this.operationName = result.operationName;
+        localStorage.setItem('rankingExportOperationName', result.operationName);
         this.status = {
           operationName: result.operationName,
           isDone: false,
           state: 'running'
         };
         this.startingExport = false;
-        this.scheduleExportPoll(120000);
+        this.scheduleExportPoll();
       },
       error: error => {
-        this.error = this.getErrorMessage(error, 'Unable to start the data export.');
+        this.trainingError = this.getErrorMessage(error, 'Unable to start the data export. Rankings were not generated.');
         this.startingExport = false;
+        this.awaitingExportForRanking = false;
+        this.clearPendingExport();
       }
     });
-  }
-
-  refreshSnapshot() {
-    if (this.startingExport || this.status?.state === 'running') return;
-    if (!window.confirm('Refreshing data will remove the current account rankings. Continue?')) return;
-
-    this.clearTrainingPoll();
-    this.trainingJobName = '';
-    this.trainingStatus = null;
-    this.trainingError = '';
-    localStorage.removeItem('retentionTrainingJobName');
-    this.awaitingExportForRanking = true;
-    this.startExport();
   }
 
   private refreshStatus() {
     if (!this.operationName || this.loadingStatus || this.status?.isDone) return;
 
     this.loadingStatus = true;
-    this.error = '';
     this.salesService.getOpportunityExportStatus(this.operationName).subscribe({
       next: status => {
         this.status = status;
         this.loadingStatus = false;
         if (status.isDone) {
           this.clearExportPoll();
-          if (this.awaitingExportForRanking && status.state === 'succeeded') {
+          if (this.awaitingExportForRanking) {
             this.awaitingExportForRanking = false;
+            this.clearPendingExport();
+            if (status.state === 'succeeded') {
+              this.startTrainingJob();
+            } else {
+              this.trainingError = status.error || `Data export ${status.state}. Rankings were not generated.`;
+            }
           }
+        } else {
+          this.scheduleExportPoll();
         }
-        else this.scheduleExportPoll();
       },
       error: error => {
-        this.error = this.getErrorMessage(error, 'Unable to retrieve the export status.');
+        this.trainingError = this.getErrorMessage(error, 'Unable to retrieve the export status.');
         this.loadingStatus = false;
-        this.scheduleExportPoll();
+        if (error.status === 400 || error.status === 404) {
+          this.clearExportPoll();
+          this.clearPendingExport();
+          this.awaitingExportForRanking = false;
+        } else {
+          this.scheduleExportPoll();
+        }
       }
     });
   }
 
   startRetentionTraining() {
-    if (this.startingTraining || this.trainingStatus && !this.trainingStatus.isDone) return;
+    if (this.startingTraining || this.startingExport || this.awaitingExportForRanking ||
+        this.trainingStatus && !this.trainingStatus.isDone) return;
 
+    this.clearTrainingPoll();
+    this.trainingJobName = '';
+    this.trainingStatus = null;
+    this.trainingError = '';
+    localStorage.removeItem('retentionTrainingJobName');
+    this.startExportForRanking();
+  }
+
+  private startTrainingJob() {
     this.startingTraining = true;
     this.trainingError = '';
     this.salesService.startRetentionTraining().subscribe({
@@ -213,6 +242,11 @@ export class OpportunityInsightsComponent implements OnInit, OnDestroy {
     if (this.exportPollTimer === null) return;
     clearTimeout(this.exportPollTimer);
     this.exportPollTimer = null;
+  }
+
+  private clearPendingExport() {
+    localStorage.removeItem('rankingExportPending');
+    localStorage.removeItem('rankingExportOperationName');
   }
 
   private scheduleTrainingPoll() {

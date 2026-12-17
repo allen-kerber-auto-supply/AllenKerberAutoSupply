@@ -35,6 +35,8 @@ public sealed class SalesCustomer
     [FirestoreProperty] public string ContactPhone { get; set; } = string.Empty;
     [FirestoreProperty] public string Guid { get; set; } = string.Empty;
     [FirestoreProperty] public List<string> AssignedSalesReps { get; set; } = [];
+    [FirestoreProperty, JsonIgnore] public bool IsDeleted { get; set; }
+    [FirestoreProperty, ServerTimestamp, JsonIgnore] public Timestamp? UpdatedAt { get; set; }
 
     [JsonPropertyName("accountName")]
     public string AccountName
@@ -60,6 +62,8 @@ public sealed class SalesCall
     [FirestoreProperty] public string SalesRepEmail { get; set; } = string.Empty;
     [FirestoreProperty] public int Status { get; set; }
     [FirestoreProperty] public bool IsProspect { get; set; }
+    [FirestoreProperty, JsonIgnore] public bool IsDeleted { get; set; }
+    [FirestoreProperty, ServerTimestamp, JsonIgnore] public Timestamp? UpdatedAt { get; set; }
 
     [JsonPropertyName("id")]
     public string Id
