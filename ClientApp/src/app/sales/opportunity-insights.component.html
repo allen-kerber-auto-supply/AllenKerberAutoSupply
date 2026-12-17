@@ -253,7 +253,7 @@
             <p *ngIf="metrics.currentPeriodStart && metrics.priorYearPeriodStart && metrics.priorYearPeriodEnd">
               Comparing {{ metrics.currentPeriodStart | date:'MM/dd/yyyy' }}–{{ metrics.scoringSnapshotTime | date:'MM/dd/yyyy' }}
               with {{ metrics.priorYearPeriodStart | date:'MM/dd/yyyy' }}–{{ metrics.priorYearPeriodEnd | date:'MM/dd/yyyy' }}
-              ({{ metrics.comparisonWindowDays || 0 }} shared days)
+              ({{ metrics.comparisonWindowDays || 0 }} Shared Days)
             </p>
           </div>
           <span class="scored-count">{{ metrics.customersScored | number }} Customers Scored</span>
@@ -261,7 +261,7 @@
 
         <div class="risk-summary">
           <div class="risk-summary-item high">
-            <span>High Priority · top 10%</span>
+            <span>High Priority · Top 10%</span>
             <strong>{{ metrics.highPriorityCustomerCount || 0 }}</strong>
           </div>
           <div class="risk-summary-item monitor">
