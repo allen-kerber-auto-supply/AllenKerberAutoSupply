@@ -1,0 +1,51 @@
+<dialog #reviewDialog class="missing-invoice-dialog" aria-labelledby="missing-invoice-dialog-title" (close)="onDialogClosed()">
+  <div class="missing-invoice-dialog-header">
+    <h2 id="missing-invoice-dialog-title">{{selectedInvoiceKey ? 'Review missing-invoice image' : 'Images missing invoices (' + reviewKeys.length + ')'}}</h2>
+    <button class="button secondary" type="button" (click)="close()">Close</button>
+  </div>
+
+  <div *ngIf="!selectedInvoiceKey">
+    <p *ngIf="!reviewKeys.length" class="muted-note">No images missing invoices for this store.</p>
+    <div *ngIf="reviewKeys.length" class="missing-invoice-file-list">
+      <div *ngFor="let invoiceKey of reviewKeys" class="missing-invoice-file-row">
+        <button class="missing-invoice-file-name" type="button" (click)="selectInvoice(invoiceKey)">{{invoiceKey}}</button>
+      </div>
+    </div>
+  </div>
+
+  <div *ngIf="selectedInvoiceKey as invoiceKey" class="missing-invoice-detail">
+    <div class="missing-invoice-detail-toolbar">
+      <button class="button secondary" type="button" (click)="backToList()">Back to files</button>
+      <strong>{{invoiceKey}}</strong>
+    </div>
+
+    <form class="missing-invoice-detail-controls" (ngSubmit)="saveInvoiceNumber()">
+      <label>Correct invoice number
+        <input type="text" [(ngModel)]="replacementInvoiceNumber" name="replacementInvoiceNumber" autocomplete="off">
+      </label>
+      <button class="button primary" type="submit" [disabled]="saving || deleting || replacementInvoiceNumber.trim() === invoiceKey.trim()">
+        {{saving ? 'Saving...' : 'Save and next'}}
+      </button>
+      <button class="button danger" type="button" [disabled]="saving || deleting" (click)="deleteSelectedImages()">
+        {{deleting ? 'Deleting...' : 'Delete images'}}
+      </button>
+    </form>
+
+    <p *ngIf="actionError" class="notice upload-status" role="alert">{{actionError}}</p>
+
+    <div class="missing-invoice-page-controls" *ngIf="pageIndices.length > 1">
+      <label>Page
+        <select [(ngModel)]="selectedPage" name="missingInvoicePage" (ngModelChange)="loadSelectedPage()">
+          <option *ngFor="let page of pageIndices" [ngValue]="page">{{page}} of {{pageIndices.length}}</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="missing-invoice-preview" aria-live="polite">
+      <p *ngIf="imageLoading" class="muted-note" role="status">Loading image...</p>
+      <div *ngIf="lookupError" class="notice upload-status" role="alert">{{lookupError}} <button class="button secondary" type="button" (click)="retryImage()">Retry</button></div>
+      <div *ngIf="imageError" class="notice upload-status" role="alert">{{imageError}} <button class="button secondary" type="button" (click)="retryImage()">Retry</button></div>
+      <img *ngIf="imageUrl" [src]="imageUrl" [alt]="'Invoice image for ' + invoiceKey">
+    </div>
+  </div>
+</dialog>

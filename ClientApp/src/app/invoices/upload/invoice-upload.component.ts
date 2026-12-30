@@ -3,12 +3,13 @@ import { HttpClient, HttpEventType } from '@angular/common/http';
 import { Component, ElementRef, EventEmitter, OnDestroy, OnInit, Output, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Subscription } from 'rxjs';
-import { Invoice, InvoiceUploadMissingImage, InvoiceUploadReconciliation, MisreadBarcodeItem, UploadProgressState } from '../../shared/models';
+import { InvoiceUploadMissingImage, InvoiceUploadReconciliation, MisreadBarcodeItem, UploadProgressState } from '../../shared/models';
+import { MissingInvoiceReviewDialogComponent } from './missing-invoice-review-dialog.component';
 
 @Component({
   selector: 'app-invoice-upload',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, MissingInvoiceReviewDialogComponent],
   templateUrl: './invoice-upload.component.html',
   styleUrls: ['./invoice-upload.component.css']
 })
@@ -16,7 +17,6 @@ export class InvoiceUploadComponent implements OnInit, OnDestroy {
   private readonly http = inject(HttpClient);
   @ViewChild('misreadDialog') private misreadDialog!: ElementRef<HTMLDialogElement>;
   @Output() backRequested = new EventEmitter<void>();
-  @Output() invoiceViewRequested = new EventEmitter<Invoice>();
 
   selectedStore = 0;
   storeOptions: number[] = [];
@@ -28,8 +28,7 @@ export class InvoiceUploadComponent implements OnInit, OnDestroy {
   reconciliation: InvoiceUploadReconciliation = { missingInvoiceImages: [], missingInvoices: [] };
   missingImageDetails: InvoiceUploadMissingImage[] = [];
   missingImageDateSortDirection: 'asc' | 'desc' = 'desc';
-  missingInvoiceDrafts: Record<string, string> = {};
-  processingMissingInvoices = new Map<string, 'saving' | 'deleting'>();
+  isMissingInvoiceReviewOpen = false;
   misreadBarcodes: MisreadBarcodeItem[] = [];
   misreadBarcodesLoading = false;
   misreadBarcodesError = '';
@@ -82,6 +81,7 @@ export class InvoiceUploadComponent implements OnInit, OnDestroy {
   }
 
   storeChanged() {
+    this.isMissingInvoiceReviewOpen = false;
     this.clearUploadState();
     this.loadReconciliation();
   }
@@ -97,8 +97,6 @@ export class InvoiceUploadComponent implements OnInit, OnDestroy {
     this.reconciliationRequest = this.http.get<InvoiceUploadReconciliation>(`/api/invoices/upload-reconciliation?storeNumber=${this.selectedStore}`).subscribe({
       next: result => {
         this.reconciliation = result || { missingInvoiceImages: [], missingInvoices: [] };
-        this.missingInvoiceDrafts = Object.fromEntries(
-          this.reconciliation.missingInvoices.map(invoiceNumber => [invoiceNumber, invoiceNumber]));
         this.missingImageDetails = this.reconciliation.missingInvoiceImages;
         this.sortMissingImageDetailsByDate();
       },
@@ -354,40 +352,6 @@ export class InvoiceUploadComponent implements OnInit, OnDestroy {
     this.misreadImageLoading = false;
   }
 
-  viewMissingInvoice(invoiceNumber: string) {
-    const normalized = (invoiceNumber || '').trim();
-    if (!normalized || this.selectedStore <= 0) return;
-    this.invoiceViewRequested.emit({
-      invoiceNumber: normalized,
-      storeNumber: this.selectedStore,
-      customerNumber: 0,
-      customerName: '',
-      invoiceAmount: 0
-    });
-  }
-
-  reassignMissingInvoice(invoiceNumber: string) {
-    const replacement = (this.missingInvoiceDrafts[invoiceNumber] || '').trim();
-    if (!replacement || this.selectedStore <= 0 || this.isMissingInvoiceProcessing(invoiceNumber)) return;
-    if (replacement === invoiceNumber.trim()) return;
-
-    this.processingMissingInvoices.set(invoiceNumber, 'saving');
-    this.http.post('/api/invoice-images/reassign', {
-      storeNumber: this.selectedStore,
-      currentInvoiceNumber: invoiceNumber,
-      newInvoiceNumber: replacement
-    }).subscribe({
-      next: () => {
-        this.processingMissingInvoices.delete(invoiceNumber);
-        this.loadReconciliation();
-      },
-      error: error => {
-        this.processingMissingInvoices.delete(invoiceNumber);
-        alert(error.error?.message || 'Unable to update the invoice number for this image.');
-      }
-    });
-  }
-
   deleteMissingInvoice(invoiceNumber: string) {
     if (this.selectedStore <= 0 || !confirm(`Delete invoice ${invoiceNumber} and all of its images?`)) return;
     this.http.delete(`/api/invoices/upload-reconciliation/${this.selectedStore}/invoice/${encodeURIComponent(invoiceNumber)}`).subscribe({
@@ -396,27 +360,8 @@ export class InvoiceUploadComponent implements OnInit, OnDestroy {
     });
   }
 
-  deleteMissingImage(invoiceNumber: string) {
-    if (this.selectedStore <= 0 || this.isMissingInvoiceProcessing(invoiceNumber) || !confirm(`Delete all images for invoice ${invoiceNumber}?`)) return;
-    this.processingMissingInvoices.set(invoiceNumber, 'deleting');
-    this.http.delete(`/api/invoice-images/${this.selectedStore}/${encodeURIComponent(invoiceNumber)}`).subscribe({
-      next: () => {
-        this.processingMissingInvoices.delete(invoiceNumber);
-        this.loadReconciliation();
-      },
-      error: error => {
-        this.processingMissingInvoices.delete(invoiceNumber);
-        alert(error.error?.message || 'Unable to delete the selected invoice images.');
-      }
-    });
-  }
-
-  isMissingInvoiceProcessing(invoiceNumber: string) {
-    return this.processingMissingInvoices.has(invoiceNumber);
-  }
-
-  missingInvoiceOperation(invoiceNumber: string) {
-    return this.processingMissingInvoices.get(invoiceNumber);
+  openMissingInvoiceReview() {
+    this.isMissingInvoiceReviewOpen = true;
   }
 
   deleteMisread(item: MisreadBarcodeItem) {
@@ -475,7 +420,6 @@ export class InvoiceUploadComponent implements OnInit, OnDestroy {
     this.reconciliationRequest = null;
     this.reconciliation = { missingInvoiceImages: [], missingInvoices: [] };
     this.missingImageDetails = [];
-    this.missingInvoiceDrafts = {};
   }
 
   private createUploadId() {

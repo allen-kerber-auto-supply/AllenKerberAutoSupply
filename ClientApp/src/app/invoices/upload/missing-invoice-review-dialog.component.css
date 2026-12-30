@@ -1,0 +1,134 @@
+:host {
+	display: contents;
+}
+
+.missing-invoice-dialog {
+	width: min(50rem, calc(100vw - 2rem));
+	max-height: 85vh;
+	overflow-y: auto;
+	padding: 1.25rem;
+	border: 1px solid var(--line);
+	border-radius: 15px;
+	background: var(--surface);
+	color: var(--text);
+	box-shadow: var(--shadow);
+}
+
+.missing-invoice-dialog::backdrop {
+	background: #10182799;
+}
+
+.missing-invoice-dialog-header,
+.missing-invoice-detail-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+}
+
+.missing-invoice-dialog-header {
+	margin-bottom: 1rem;
+}
+
+.missing-invoice-dialog-header h2 {
+	margin: 0;
+	font-size: 1.25rem;
+}
+
+.missing-invoice-file-list {
+	display: grid;
+	gap: 0.5rem;
+}
+
+.missing-invoice-file-row {
+	padding: 0.55rem 0.75rem;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--soft);
+}
+
+.missing-invoice-file-name {
+	width: 100%;
+	padding: 0.4rem 0;
+	border: 0;
+	background: transparent;
+	color: var(--text);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+	overflow-wrap: anywhere;
+}
+
+.missing-invoice-detail-toolbar {
+	margin-bottom: 0.75rem;
+}
+
+.missing-invoice-detail-toolbar strong {
+	min-width: 0;
+	overflow-wrap: anywhere;
+	text-align: right;
+}
+
+.missing-invoice-detail-controls {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto auto;
+	align-items: end;
+	gap: 0.55rem;
+	margin-bottom: 0.75rem;
+}
+
+.missing-invoice-detail-controls label,
+.missing-invoice-page-controls label {
+	gap: 0.25rem;
+	font-size: 0.72rem;
+}
+
+.missing-invoice-detail-controls input,
+.missing-invoice-page-controls select {
+	min-width: 0;
+	padding: 0.45rem 0.55rem;
+	font-size: 0.82rem;
+}
+
+.missing-invoice-detail-controls .button {
+	min-height: 36px;
+	padding: 0.5rem 0.7rem;
+	white-space: nowrap;
+}
+
+.missing-invoice-page-controls {
+	display: flex;
+	justify-content: flex-end;
+	margin-bottom: 0.5rem;
+}
+
+.missing-invoice-preview {
+	display: grid;
+	place-items: center;
+	height: 55vh;
+	min-height: 220px;
+	overflow: auto;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: var(--soft);
+}
+
+.missing-invoice-preview img {
+	display: block;
+	width: 100%;
+	height: auto;
+}
+
+@media (max-width: 600px) {
+	.missing-invoice-detail-toolbar {
+		align-items: flex-start;
+	}
+
+	.missing-invoice-detail-controls {
+		grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+	}
+
+	.missing-invoice-detail-controls label {
+		grid-column: 1 / -1;
+	}
+}

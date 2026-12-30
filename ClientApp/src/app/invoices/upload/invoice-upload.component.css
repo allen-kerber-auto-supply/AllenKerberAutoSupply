@@ -14,16 +14,6 @@
 	pointer-events: none;
 }
 
-.upload-missing-invoice-link {
-	background: none;
-	border: 0;
-	color: inherit;
-	cursor: pointer;
-	font: inherit;
-	padding: 0;
-	text-decoration: underline;
-}
-
 .upload-missing-list-heading {
 	display: flex;
 	align-items: center;
@@ -35,53 +25,6 @@
 	margin: 0;
 }
 
-.missing-invoice-item {
-	display: block;
-	min-width: 0;
-	padding-block: 0.35rem;
-}
-
-.missing-invoice-editor {
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
-	margin-top: 0.5rem;
-	min-width: 0;
-}
-
-.missing-invoice-editor input {
-	flex: 1 1 auto;
-	min-width: 0;
-	width: 100%;
-}
-
-.missing-invoice-save {
-	flex: 0 0 auto;
-	white-space: nowrap;
-}
-
-.missing-invoice-editor .button.danger {
-	flex: 0 0 auto;
-	min-width: 4.75rem;
-	white-space: nowrap;
-}
-
-.missing-invoice-spinner {
-	display: inline-block;
-	width: .85rem;
-	height: .85rem;
-	margin-right: .35rem;
-	border: 2px solid currentColor;
-	border-right-color: transparent;
-	border-radius: 50%;
-	animation: missing-invoice-spin .7s linear infinite;
-	vertical-align: middle;
-}
-
-@keyframes missing-invoice-spin {
-	to { transform: rotate(360deg); }
-}
-
 .store-selection-row {
 	display: flex;
 	align-items: flex-end;
@@ -89,8 +32,13 @@
 	flex-wrap: wrap;
 }
 
-.misread-open-button {
+.misread-open-button,
+.missing-invoice-open-button {
 	flex: 0 0 auto;
+}
+
+.upload-reconciliation-single {
+	grid-template-columns: minmax(0, 1fr);
 }
 
 .misread-dialog {
@@ -236,7 +184,8 @@
 		align-items: stretch;
 	}
 
-	.misread-open-button {
+	.misread-open-button,
+	.missing-invoice-open-button {
 		width: 100%;
 	}
 
