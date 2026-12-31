@@ -1,10 +1,13 @@
 using AllenKerberAutoSupply.Models;
 using Google.Cloud.Firestore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace AllenKerberAutoSupply.Data;
 
-public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISalesCallDataRepository
+public sealed class FirestoreSalesCallRepository(FirestoreDb firestore, IMemoryCache memoryCache) : ISalesCallDataRepository
 {
+    private long _accountSummaryCacheVersion;
+
     private async Task<List<SalesCall>> ApplyCustomerStatusAsync(IEnumerable<SalesCall> calls, CancellationToken cancellationToken)
     {
         var customerSnapshot = await firestore.Collection("sales_customers").GetSnapshotAsync(cancellationToken);
@@ -152,6 +155,18 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
     public async Task<IReadOnlyList<AccountSummaryResponse>> GetAccountSummaryAsync(string salesRepEmail, CancellationToken cancellationToken = default)
     {
         string email = (salesRepEmail ?? string.Empty).Trim().ToLowerInvariant();
+        long cacheVersion = Volatile.Read(ref _accountSummaryCacheVersion);
+        string cacheKey = $"sales-call-account-summary:{cacheVersion}:{email}";
+
+        return await memoryCache.GetOrCreateAsync(cacheKey, async entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(1);
+            return await LoadAccountSummaryAsync(email, cancellationToken);
+        }) ?? throw new InvalidOperationException("Account summary cache returned no result.");
+    }
+
+    private async Task<IReadOnlyList<AccountSummaryResponse>> LoadAccountSummaryAsync(string email, CancellationToken cancellationToken)
+    {
 
         Query query = firestore.Collection("sales_calls")
             .WhereIn(nameof(SalesCall.Status), new[] { 1, 3 });
@@ -160,27 +175,45 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
             query = query.WhereEqualTo(nameof(SalesCall.SalesRepEmail), email);
         }
 
-        var snapshot = await query.GetSnapshotAsync(cancellationToken);
+        var snapshot = await query
+            .Select(
+                nameof(SalesCall.AccountName),
+                nameof(SalesCall.Status),
+                nameof(SalesCall.IsDeleted),
+                nameof(SalesCall.CallDate),
+                nameof(SalesCall.CreatedDate))
+            .GetSnapshotAsync(cancellationToken);
 
-        var calls = snapshot.Documents
-            .Select(SalesFirestoreMapper.MapSalesCall)
-            .Where(call => !call.IsDeleted)
-            .OrderByDescending(c => c.CallDate ?? c.CreatedDate)
-            .ToList();
-        calls = await ApplyCustomerStatusAsync(calls, cancellationToken);
+        var summariesByAccount = new Dictionary<string, AccountSummaryResponse>();
+        foreach (var document in snapshot.Documents)
+        {
+            var call = SalesFirestoreMapper.MapSalesCall(document);
+            if (call.IsDeleted)
+                continue;
 
-        return calls
-            .GroupBy(c => c.AccountName)
-            .Select(g => new AccountSummaryResponse
+            if (!summariesByAccount.TryGetValue(call.AccountName, out var summary))
             {
-                AccountName = g.Key,
-                TotalCalls = g.Count(),
-                CompletedCalls = g.Count(c => c.Status == 1),
-                ScheduledCalls = g.Count(c => c.Status == 0),
-                LastCallDate = g.Max(c => c.CallDate?.ToDateTime() ?? c.CreatedDate?.ToDateTime())
-            })
-            .OrderBy(a => a.AccountName)
-            .ToList();
+                summary = new AccountSummaryResponse { AccountName = call.AccountName };
+                summariesByAccount.Add(call.AccountName, summary);
+            }
+
+            summary.TotalCalls++;
+            if (call.Status == 1) summary.CompletedCalls++;
+            if (call.Status == 0) summary.ScheduledCalls++;
+
+            var callDate = call.CallDate?.ToDateTime() ?? call.CreatedDate?.ToDateTime();
+            if (callDate.HasValue && (!summary.LastCallDate.HasValue || callDate > summary.LastCallDate))
+            {
+                summary.LastCallDate = callDate;
+            }
+        }
+
+        return summariesByAccount.Values.OrderBy(summary => summary.AccountName).ToList();
+    }
+
+    private void InvalidateAccountSummaryCache()
+    {
+        Interlocked.Increment(ref _accountSummaryCacheVersion);
     }
 
     public async Task<bool> InsertCallRecordAsync(SalesCall call, CancellationToken cancellationToken = default)
@@ -209,6 +242,7 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
 
         var docRef = firestore.Collection("sales_calls").Document(nextCallId.ToString());
         await docRef.SetAsync(call, cancellationToken: cancellationToken);
+        InvalidateAccountSummaryCache();
         return true;
     }
 
@@ -231,6 +265,7 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
         call.IsDeleted = false;
 
         await docRef.SetAsync(call, SetOptions.MergeAll, cancellationToken: cancellationToken);
+        InvalidateAccountSummaryCache();
         return true;
     }
 
@@ -246,6 +281,7 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
             [nameof(SalesCall.IsDeleted)] = true,
             [nameof(SalesCall.UpdatedAt)] = FieldValue.ServerTimestamp
         }, cancellationToken: cancellationToken);
+        InvalidateAccountSummaryCache();
         return true;
     }
 }
