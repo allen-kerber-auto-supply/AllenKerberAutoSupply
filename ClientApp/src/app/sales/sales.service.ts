@@ -1,10 +1,10 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import {
-  AccountSummary,
   NotRiskyFeedbackRequest,
   OpportunityExportAccepted,
   OpportunityExportStatus,
+  PagedAccountSummaries,
   PagedSalesCalls,
   RetentionTrainingAccepted,
   RetentionTrainingStatus,
@@ -32,8 +32,10 @@ export class SalesService {
     return this.http.get<SalesCall[]>('/api/sales/calls/upcoming', { params });
   }
 
-  getCallsByAccount(accountName: string) {
-    return this.http.get<SalesCall[]>(`/api/sales/calls/by-account?accountName=${encodeURIComponent(accountName)}`);
+  getCallsByAccount(accountName: string, salesRepEmail = '') {
+    const params: Record<string, string> = { accountName };
+    if (salesRepEmail) params['salesRepEmail'] = salesRepEmail;
+    return this.http.get<SalesCall[]>('/api/sales/calls/by-account', { params });
   }
 
   createCall(call: SalesCall) {
@@ -53,7 +55,7 @@ export class SalesService {
   }
 
   getAccountSummaries(params: Record<string, string> = {}) {
-    return this.http.get<AccountSummary[]>('/api/sales/calls/summary-by-account', { params });
+    return this.http.get<PagedAccountSummaries>('/api/sales/calls/summary-by-account', { params });
   }
 
   startOpportunityExport() {

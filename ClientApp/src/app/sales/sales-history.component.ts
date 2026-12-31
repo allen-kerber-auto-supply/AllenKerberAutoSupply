@@ -3,13 +3,15 @@ import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges } from
 import { FormsModule } from '@angular/forms';
 import { AccountSummary, SalesCall } from '../shared/models';
 import { formatSalesCallDate } from './sales-date-format';
+import { AccountSummaryCardComponent } from './account-summary-card.component';
+import { AccountCallsModalComponent } from './account-calls-modal.component';
 
 export type HistoryViewMode = 'records' | 'summary';
 
 @Component({
   selector: 'app-sales-history',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, AccountSummaryCardComponent, AccountCallsModalComponent],
   templateUrl: './sales-history.component.html',
   styleUrl: './sales-history.component.css'
 })
@@ -18,6 +20,12 @@ export class SalesHistoryComponent implements OnChanges {
   @Input() viewMode: HistoryViewMode = 'records';
   @Input() loading = false;
   @Input() loadingMore = false;
+  @Input() summaryLoadingMore = false;
+  @Input() summaryError = '';
+  @Input() summaryCallsLoading = false;
+  @Input() summaryCallsError = '';
+  @Input() summaryTotalCount = 0;
+  @Input() callDetailsOpen = false;
   @Input() totalCount = 0;
   @Input() dateFrom = '';
   @Input() dateTo = '';
@@ -42,6 +50,7 @@ export class SalesHistoryComponent implements OnChanges {
   @Output() summarySelected = new EventEmitter<AccountSummary>();
   @Output() summaryClosed = new EventEmitter<void>();
   @Output() loadMoreRequested = new EventEmitter<void>();
+  @Output() summaryLoadMoreRequested = new EventEmitter<void>();
 
   visibleCalls: SalesCall[] = [];
 
@@ -84,10 +93,14 @@ export class SalesHistoryComponent implements OnChanges {
     }
   }
 
-  onSummaryKeydown(event: KeyboardEvent, summary: AccountSummary) {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      this.summarySelected.emit(summary);
+  onSummaryListScroll(event: Event) {
+    const viewport = event.currentTarget as HTMLElement;
+    if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 220) {
+      this.summaryLoadMoreRequested.emit();
     }
+  }
+
+  onSummaryCallSelected(call: SalesCall) {
+    this.callSelected.emit(call);
   }
 }

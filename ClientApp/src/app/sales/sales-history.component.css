@@ -57,3 +57,48 @@
   border-color: transparent;
   background: color-mix(in srgb, #dc4d4d 12%, transparent);
 }
+
+.account-summary-panel {
+  min-width: 0;
+  margin-top: 1rem;
+}
+
+.account-summary-list-viewport {
+  max-height: min(72vh, 880px);
+  overflow: auto;
+  padding: 0.25rem 0.35rem 0.5rem 0.25rem;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.account-summary-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr));
+  align-items: stretch;
+  gap: 0.85rem;
+}
+
+.virtual-scroll-status {
+  margin: 0.9rem 0 0.35rem;
+  color: var(--muted);
+  text-align: center;
+  font-size: 0.82rem;
+}
+
+.history-load-error {
+  margin: 0.75rem 0 0;
+  color: #b42318;
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .account-summary-list-viewport {
+    max-height: 72dvh;
+    padding-right: 0.2rem;
+  }
+
+  .account-summary-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.7rem;
+  }
+}

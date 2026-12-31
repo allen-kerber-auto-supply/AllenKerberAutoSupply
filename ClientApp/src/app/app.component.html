@@ -76,6 +76,12 @@
         [viewMode]="historyViewMode"
         [loading]="loadingHistory"
         [loadingMore]="loadingMoreHistory"
+        [summaryLoadingMore]="loadingMoreSummaries"
+        [summaryError]="accountSummaryError"
+        [summaryCallsLoading]="loadingAccountSummaryCalls"
+        [summaryCallsError]="accountSummaryCallsError"
+        [summaryTotalCount]="accountSummaryTotalCount"
+        [callDetailsOpen]="!!selectedCallDetails"
         [totalCount]="historyTotalCount"
         [dateFrom]="historyDateFrom"
         [dateTo]="historyDateTo"
@@ -98,6 +104,7 @@
         (deleteRequested)="deleteCall($event)"
         (summarySelected)="selectAccountSummary($event)"
         (summaryClosed)="clearSelectedSummaryAccount()"
+        (summaryLoadMoreRequested)="loadMoreAccountSummaries()"
         (loadMoreRequested)="loadMoreHistory()"></app-sales-history>
 
       <app-sales-admin

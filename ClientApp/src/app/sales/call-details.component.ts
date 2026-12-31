@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, Input, Output } from '@angular/core';
+import { Component, EventEmitter, HostListener, Input, Output } from '@angular/core';
 import { SalesCall } from '../shared/models';
 
 @Component({
@@ -15,6 +15,11 @@ export class CallDetailsComponent {
 
   @Output() closed = new EventEmitter<void>();
   @Output() editRequested = new EventEmitter<SalesCall>();
+
+  @HostListener('document:keydown.escape')
+  onEscape() {
+    if (this.call) this.closed.emit();
+  }
 
   formatCallDuration(duration?: number): string {
     if (duration == null || duration < 0) return '—';

@@ -143,7 +143,11 @@ export interface AccountSummary {
   lastCallDate?: string;
   scheduledCalls: number;
   completedCalls: number;
-  calls?: SalesCall[];
+}
+
+export interface PagedAccountSummaries {
+  summaries: AccountSummary[];
+  totalCount: number;
 }
 
 export interface OpportunityExportAccepted {

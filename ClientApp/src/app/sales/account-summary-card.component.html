@@ -1,0 +1,17 @@
+<article
+  class="account-summary-card"
+  role="button"
+  tabindex="0"
+  [attr.aria-label]="'View call history for ' + summary.accountName + ', ' + summary.totalCalls + ' calls'"
+  (click)="selected.emit(summary)"
+  (keydown)="onKeydown($event)">
+  <div class="account-summary-top">
+    <h3>{{summary.accountName}}</h3>
+    <span class="summary-total">{{summary.totalCalls}} <span>total</span></span>
+  </div>
+  <div class="summary-metrics">
+    <div><span>Completed</span><b>{{summary.completedCalls}}</b></div>
+    <div><span>Scheduled</span><b>{{summary.scheduledCalls}}</b></div>
+    <div class="summary-last"><span>Last</span><b>{{summary.lastCallDate ? (summary.lastCallDate | date:'M/d/yyyy') : '—'}}</b></div>
+  </div>
+</article>

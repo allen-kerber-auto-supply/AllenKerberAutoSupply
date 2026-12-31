@@ -1,0 +1,126 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.account-summary-card {
+  box-sizing: border-box;
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(145deg, var(--surface), var(--soft));
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.account-summary-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--blue);
+  box-shadow: 0 10px 24px #0002;
+}
+
+.account-summary-card:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--blue) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.account-summary-top {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.account-summary-top h3 {
+  min-width: 0;
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.summary-total {
+  flex: 0 0 auto;
+  max-width: 40%;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid color-mix(in srgb, #26a269 40%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, #26a269 16%, var(--surface));
+  color: color-mix(in srgb, #1d8b5a 65%, var(--text));
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.summary-total span {
+  text-transform: uppercase;
+}
+
+.summary-metrics {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.summary-metrics div {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  justify-items: center;
+  gap: 0.35rem;
+  padding: 0.65rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  text-align: center;
+}
+
+.summary-metrics .summary-last {
+  padding: 0.75rem 0.6rem;
+}
+
+.summary-metrics span {
+  color: var(--muted);
+  font-size: 0.55rem;
+  font-weight: 800;
+  line-height: 1.2;
+  text-transform: uppercase;
+  letter-spacing: 0.025em;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+.summary-metrics b {
+  min-width: 0;
+  font-size: 0.95rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.summary-metrics .summary-last b {
+  font-size: clamp(0.6rem, 2.4vw, 0.75rem);
+  white-space: nowrap;
+}
+
+@media (max-width: 380px) {
+  .account-summary-card {
+    padding: 0.8rem;
+  }
+
+  .summary-metrics {
+    gap: 0.3rem;
+  }
+
+  .summary-metrics div {
+    padding: 0.55rem 0.35rem;
+  }
+}

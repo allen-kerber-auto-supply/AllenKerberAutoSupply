@@ -1,0 +1,40 @@
+<div class="account-calls-backdrop" role="presentation" (click)="closed.emit()">
+  <section class="account-calls-dialog" role="dialog" aria-modal="true" aria-labelledby="account-calls-title" (click)="$event.stopPropagation()">
+    <header class="account-calls-header">
+      <div>
+        <p class="eyebrow">Account call history</p>
+        <h2 id="account-calls-title">{{accountName}}</h2>
+      </div>
+      <button class="button secondary account-calls-close" type="button" aria-label="Close account call history" (click)="closed.emit()">×</button>
+    </header>
+
+    <div class="account-calls-content">
+      <div *ngIf="loading" class="state" role="status"><p>Loading calls...</p></div>
+      <div *ngIf="!loading && error" class="state" role="alert"><p>{{error}}</p></div>
+      <div *ngIf="!loading && !error && calls.length" class="account-calls-list">
+        <article
+          *ngFor="let call of calls"
+          class="account-call-card"
+          role="button"
+          tabindex="0"
+          (click)="callSelected.emit(call)"
+          (keydown)="onCallKeydown($event, call)">
+          <div class="account-call-heading">
+            <div class="status-stack">
+              <span class="status-badge" [class.completed]="call.status === 1" [class.scheduled]="call.status === 0 || call.status === 2">{{call.status === 1 ? 'Completed' : call.status === 3 ? 'Cancelled' : 'Scheduled'}}</span>
+              <span *ngIf="isProspect(call)" class="status-badge prospect">Prospect</span>
+            </div>
+            <h3>{{call.accountName}}</h3>
+            <button *ngIf="isAdmin" class="button danger account-call-delete" type="button" aria-label="Delete call" title="Delete call" (click)="$event.stopPropagation(); deleteRequested.emit(call)">🗑️</button>
+          </div>
+          <div class="account-call-meta">
+            <div><span>Call date</span><b>{{formatCallDate(call.callDate || call.createdDate)}}</b></div>
+            <div><span>Rep</span><b>{{repDisplayName(call.repName, call.salesRepEmail || call.repEmail)}}</b></div>
+            <div *ngIf="call.contactName"><span>Contact</span><b>{{call.contactName}}</b></div>
+          </div>
+        </article>
+      </div>
+      <div *ngIf="!loading && !error && !calls.length" class="state"><p>No calls found for this account.</p></div>
+    </div>
+  </section>
+</div>

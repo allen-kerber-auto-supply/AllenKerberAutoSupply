@@ -72,6 +72,11 @@ export class AppComponent implements OnInit {
   selectedAccountSummaryCalls: SalesCall[] = [];
   accountSummaries: AccountSummary[] = [];
   filteredAccountSummaries: AccountSummary[] = [];
+  accountSummaryTotalCount = 0;
+  loadingMoreSummaries = false;
+  accountSummaryError = '';
+  loadingAccountSummaryCalls = false;
+  accountSummaryCallsError = '';
   historyViewMode: 'records' | 'summary' = 'records';
   historyDateFrom = toDateInputValue(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
   historyDateTo = toDateInputValue(new Date());
@@ -79,6 +84,9 @@ export class AppComponent implements OnInit {
   loadingHistory = false;
   loadingMoreHistory = false;
   private historyPage = 1;
+  private accountSummaryPage = 1;
+  private accountSummaryRequestId = 0;
+  private accountSummaryCallsRequestId = 0;
   callSuccessMessage = '';
   private callSuccessToastTimer: number | null = null;
 
@@ -580,7 +588,11 @@ export class AppComponent implements OnInit {
   loadCallHistory() {
     this.loadingHistory = true;
     this.loadingMoreHistory = false;
+    this.loadingMoreSummaries = false;
+    this.accountSummaryError = '';
     this.historyPage = 1;
+    const requestId = ++this.accountSummaryRequestId;
+    this.clearSelectedSummaryAccount();
     const params: Record<string, string> = {};
     if (this.selectedSalesFilterRep) params['salesRepEmail'] = this.selectedSalesFilterRep;
 
@@ -607,28 +619,60 @@ export class AppComponent implements OnInit {
         }
       });
     } else {
+      this.accountSummaryPage = 1;
+      params['page'] = '1';
+      params['pageSize'] = '30';
+      if (this.historyAccountFilter.trim()) params['accountFilter'] = this.historyAccountFilter.trim();
       this.salesService.getAccountSummaries(params).subscribe({
-        next: summaries => {
-          this.accountSummaries = (summaries || []).map(summary => ({
-            ...summary,
-            totalCalls: summary.totalCalls ?? summary.calls?.length ?? 0,
-            scheduledCalls: summary.scheduledCalls ?? summary.calls?.filter(call => call.status === 0).length ?? 0,
-            completedCalls: summary.completedCalls ?? summary.calls?.filter(call => call.status === 1).length ?? 0,
-            lastCallDate: summary.lastCallDate ?? summary.calls?.[0]?.callDate ?? summary.calls?.[0]?.createdDate,
-            calls: summary.calls || []
-          }));
+        next: result => {
+          if (requestId !== this.accountSummaryRequestId) return;
+          this.accountSummaries = result?.summaries || [];
+          this.accountSummaryTotalCount = result?.totalCount || 0;
           this.callHistoryAccountOptions = [...new Set(this.accountSummaries.map(s => (s.accountName || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-          this.applyHistoryFilter();
+          this.filteredAccountSummaries = [...this.accountSummaries];
           this.loadingHistory = false;
         },
         error: () => {
+          if (requestId !== this.accountSummaryRequestId) return;
           this.accountSummaries = [];
           this.filteredAccountSummaries = [];
           this.callHistoryAccountOptions = [];
+          this.accountSummaryTotalCount = 0;
+          this.accountSummaryError = 'Unable to load account summaries. Please try again.';
           this.loadingHistory = false;
         }
       });
     }
+  }
+
+  loadMoreAccountSummaries() {
+    if (this.historyViewMode !== 'summary' || this.loadingHistory || this.loadingMoreSummaries || this.accountSummaries.length >= this.accountSummaryTotalCount) return;
+
+    this.loadingMoreSummaries = true;
+    this.accountSummaryError = '';
+    const requestId = this.accountSummaryRequestId;
+    const nextPage = this.accountSummaryPage + 1;
+    const params: Record<string, string> = {
+      page: String(nextPage),
+      pageSize: '30'
+    };
+    if (this.selectedSalesFilterRep) params['salesRepEmail'] = this.selectedSalesFilterRep;
+    if (this.historyAccountFilter.trim()) params['accountFilter'] = this.historyAccountFilter.trim();
+
+    this.salesService.getAccountSummaries(params).subscribe({
+      next: result => {
+        if (requestId !== this.accountSummaryRequestId) return;
+        this.accountSummaryPage = nextPage;
+        this.accountSummaries = [...this.accountSummaries, ...(result?.summaries || [])];
+        this.filteredAccountSummaries = [...this.accountSummaries];
+        this.loadingMoreSummaries = false;
+      },
+      error: () => {
+        if (requestId !== this.accountSummaryRequestId) return;
+        this.loadingMoreSummaries = false;
+        this.accountSummaryError = 'Unable to load more accounts. Scroll to retry.';
+      }
+    });
   }
 
   loadMoreHistory() {
@@ -668,12 +712,30 @@ export class AppComponent implements OnInit {
 
   selectAccountSummary(summary: AccountSummary) {
     this.selectedSummaryAccount = summary.accountName;
-    this.selectedAccountSummaryCalls = summary.calls || [];
+    this.selectedAccountSummaryCalls = [];
+    this.loadingAccountSummaryCalls = true;
+    this.accountSummaryCallsError = '';
+    const requestId = ++this.accountSummaryCallsRequestId;
+    this.salesService.getCallsByAccount(summary.accountName, this.selectedSalesFilterRep).subscribe({
+      next: calls => {
+        if (requestId !== this.accountSummaryCallsRequestId || this.selectedSummaryAccount !== summary.accountName) return;
+        this.selectedAccountSummaryCalls = calls || [];
+        this.loadingAccountSummaryCalls = false;
+      },
+      error: () => {
+        if (requestId !== this.accountSummaryCallsRequestId || this.selectedSummaryAccount !== summary.accountName) return;
+        this.accountSummaryCallsError = 'Unable to load calls for this account. Please close and try again.';
+        this.loadingAccountSummaryCalls = false;
+      }
+    });
   }
 
   clearSelectedSummaryAccount() {
+    this.accountSummaryCallsRequestId += 1;
     this.selectedSummaryAccount = '';
     this.selectedAccountSummaryCalls = [];
+    this.loadingAccountSummaryCalls = false;
+    this.accountSummaryCallsError = '';
   }
 
   onSummaryCardKeydown(event: KeyboardEvent, summary: AccountSummary) {

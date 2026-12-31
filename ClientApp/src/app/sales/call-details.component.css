@@ -3,6 +3,7 @@
 }
 
 .modal-backdrop {
+  z-index: 1300;
   color: var(--text);
 }
 

@@ -17,10 +17,10 @@
       </div>
       <label>Account Search
         <div class="input-with-clear">
-          <input [ngModel]="accountFilter" list="historyAccountOptions" placeholder="Filter by account name..." (ngModelChange)="onAccountFilterChanged($event)">
+          <input [ngModel]="accountFilter" [attr.list]="viewMode === 'records' ? 'historyAccountOptions' : null" placeholder="Filter by account name..." (ngModelChange)="onAccountFilterChanged($event)">
           <button *ngIf="accountFilter" class="clear-btn" type="button" title="Clear account search" (click)="onAccountFilterChanged('')">&times;</button>
         </div>
-        <datalist id="historyAccountOptions"><option *ngFor="let accountName of accountOptions" [value]="accountName"></option></datalist>
+        <datalist *ngIf="viewMode === 'records'" id="historyAccountOptions"><option *ngFor="let accountName of accountOptions" [value]="accountName"></option></datalist>
       </label>
     </div>
   </div>
@@ -41,26 +41,33 @@
   </div>
 
   <div *ngIf="viewMode === 'summary'" class="card table">
-    <div class="table-header-row"><h2>Account Calls Summary ({{summaries.length}} Accounts)</h2></div>
+    <div class="table-header-row"><h2>Account Calls Summary ({{summaryTotalCount}} Accounts)</h2></div>
     <div *ngIf="loading" class="state"><p>Loading summaries...</p></div>
     <div *ngIf="!loading && summaries.length" class="account-summary-panel">
-      <div class="account-summary-list">
-        <article *ngFor="let summary of summaries" class="account-summary-card" role="button" tabindex="0" (click)="summarySelected.emit(summary)" (keydown)="onSummaryKeydown($event, summary)">
-          <div class="account-summary-top"><h3>{{summary.accountName}}</h3><span class="status-badge completed">{{summary.totalCalls}} total</span></div>
-          <div class="summary-metrics"><div><span>Completed</span><b>{{summary.completedCalls}}</b></div><div><span>Scheduled</span><b>{{summary.scheduledCalls}}</b></div><div><span>Last</span><b>{{summary.lastCallDate ? (summary.lastCallDate | date:'M/d/yyyy') : '—'}}</b></div></div>
-        </article>
-      </div>
-      <div *ngIf="selectedSummaryAccount" class="account-summary-detail">
-        <div class="account-summary-detail-header"><h3>{{selectedSummaryAccount}}</h3><button class="button secondary view-btn" type="button" (click)="summaryClosed.emit()">Close</button></div>
-        <div *ngIf="selectedSummaryCalls.length" class="call-record-list">
-          <article *ngFor="let call of selectedSummaryCalls" class="call-record-card" role="button" tabindex="0" (click)="callSelected.emit(call)" (keydown)="onCardKeydown($event, call)">
-            <div class="call-record-header"><div class="status-stack"><span class="status-badge" [class.completed]="call.status === 1" [class.scheduled]="call.status === 0">{{call.status === 1 ? 'Completed' : 'Scheduled'}}</span><span *ngIf="isProspect(call)" class="status-badge prospect">Prospect</span></div><h3>{{call.accountName}}</h3><button *ngIf="isAdmin" class="button danger call-record-delete" type="button" aria-label="Delete call" title="Delete call" (click)="$event.stopPropagation(); deleteRequested.emit(call)">🗑️</button></div>
-            <div class="call-record-meta"><div class="call-record-row"><span class="call-record-label">Call Date</span><span class="call-record-value">{{formatCallDate(call.callDate || call.createdDate)}}</span></div><div class="call-record-row"><span class="call-record-label">Rep</span><span class="call-record-value">{{repDisplayName(call.repName, call.salesRepEmail || call.repEmail)}}</span></div></div>
-          </article>
+      <div class="account-summary-list-viewport" (scroll)="onSummaryListScroll($event)">
+        <div class="account-summary-list">
+          <app-account-summary-card *ngFor="let summary of summaries" [summary]="summary" (selected)="summarySelected.emit($event)"></app-account-summary-card>
         </div>
-        <div *ngIf="!selectedSummaryCalls.length" class="state"><p>No calls found for this account.</p></div>
+        <p *ngIf="summaryLoadingMore" class="virtual-scroll-status" role="status">Loading more accounts...</p>
+        <p *ngIf="!summaryLoadingMore && summaries.length < summaryTotalCount" class="virtual-scroll-status">Showing {{summaries.length}} of {{summaryTotalCount}} accounts</p>
+        <p *ngIf="summaryError" class="history-load-error" role="alert">{{summaryError}}</p>
       </div>
     </div>
-    <div *ngIf="!loading && !summaries.length" class="state"><p>No accounts found.</p></div>
+    <div *ngIf="!loading && !summaries.length && summaryError" class="history-load-error" role="alert">{{summaryError}}</div>
+    <div *ngIf="!loading && !summaries.length && !summaryError" class="state"><p>No accounts found.</p></div>
   </div>
+
+  <app-account-calls-modal
+    *ngIf="selectedSummaryAccount"
+    [accountName]="selectedSummaryAccount"
+    [calls]="selectedSummaryCalls"
+    [loading]="summaryCallsLoading"
+    [error]="summaryCallsError"
+    [callDetailsOpen]="callDetailsOpen"
+    [isAdmin]="isAdmin"
+    [isProspect]="isProspect"
+    [repDisplayName]="repDisplayName"
+    (closed)="summaryClosed.emit()"
+    (callSelected)="onSummaryCallSelected($event)"
+    (deleteRequested)="deleteRequested.emit($event)"></app-account-calls-modal>
 </div>

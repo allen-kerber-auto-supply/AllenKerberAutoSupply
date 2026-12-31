@@ -163,7 +163,8 @@ public sealed class SalesController(ISalesRepository repository) : ControllerBas
     {
         if (!string.IsNullOrWhiteSpace(accountName))
         {
-            return Ok(await repository.GetCallRecordsForAccountAsync(accountName, cancellationToken));
+            var accountRepEmail = GetEffectiveRepEmail(salesRepEmail);
+            return Ok(await repository.GetCallRecordsForAccountAsync(accountName, accountRepEmail, cancellationToken));
         }
 
         var effectiveEmail = GetEffectiveRepEmail(salesRepEmail);
@@ -171,10 +172,30 @@ public sealed class SalesController(ISalesRepository repository) : ControllerBas
     }
 
     [HttpGet("calls/summary-by-account")]
-    public async Task<IActionResult> GetAccountSummary([FromQuery] string? salesRepEmail, CancellationToken cancellationToken)
+    public async Task<IActionResult> GetAccountSummary(
+        [FromQuery] string? salesRepEmail,
+        [FromQuery] string? accountFilter,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 30,
+        CancellationToken cancellationToken = default)
     {
         var effectiveEmail = GetEffectiveRepEmail(salesRepEmail);
-        return Ok(await repository.GetAccountSummaryAsync(effectiveEmail, cancellationToken));
+        var summaries = await repository.GetAccountSummaryAsync(effectiveEmail, cancellationToken);
+        var filteredSummaries = summaries;
+        if (!string.IsNullOrWhiteSpace(accountFilter))
+        {
+            filteredSummaries = summaries
+                .Where(summary => summary.AccountName.Contains(accountFilter.Trim(), StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        var safePageSize = Math.Clamp(pageSize, 1, 100);
+        var safePage = Math.Max(page, 1);
+        return Ok(new PagedAccountSummariesResponse
+        {
+            TotalCount = filteredSummaries.Count,
+            Summaries = filteredSummaries.Skip((safePage - 1) * safePageSize).Take(safePageSize).ToList()
+        });
     }
 
     [HttpPost("calls")]

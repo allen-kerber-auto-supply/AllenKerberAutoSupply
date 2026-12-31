@@ -62,12 +62,13 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
         return await ApplyCustomerStatusAsync(calls, cancellationToken);
     }
 
-    public async Task<IReadOnlyList<SalesCall>> GetCallRecordsForAccountAsync(string accountName, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<SalesCall>> GetCallRecordsForAccountAsync(string accountName, string salesRepEmail, CancellationToken cancellationToken = default)
     {
         string name = (accountName ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(name))
             return [];
 
+        string email = (salesRepEmail ?? string.Empty).Trim();
         var snapshot = await firestore.Collection("sales_calls")
             .WhereEqualTo(nameof(SalesCall.AccountName), name)
             .GetSnapshotAsync(cancellationToken);
@@ -76,6 +77,7 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
             .Select(SalesFirestoreMapper.MapSalesCall)
             .Where(c => !c.IsDeleted)
             .Where(c => string.Equals((c.AccountName ?? string.Empty).Trim(), name, StringComparison.OrdinalIgnoreCase))
+            .Where(c => string.IsNullOrWhiteSpace(email) || string.Equals(c.SalesRepEmail, email, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(c => c.CallDate ?? c.CreatedDate)
             .ToList();
 
@@ -172,7 +174,6 @@ public sealed class FirestoreSalesCallRepository(FirestoreDb firestore) : ISales
             .Select(g => new AccountSummaryResponse
             {
                 AccountName = g.Key,
-                Calls = g.OrderByDescending(c => c.CallDate ?? c.CreatedDate).ToList(),
                 TotalCalls = g.Count(),
                 CompletedCalls = g.Count(c => c.Status == 1),
                 ScheduledCalls = g.Count(c => c.Status == 0),

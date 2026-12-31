@@ -126,7 +126,12 @@ public sealed class AccountSummaryResponse
     public int CompletedCalls { get; set; }
     public int ScheduledCalls { get; set; }
     public DateTime? LastCallDate { get; set; }
-    public List<SalesCall> Calls { get; set; } = [];
+}
+
+public sealed class PagedAccountSummariesResponse
+{
+    public IReadOnlyList<AccountSummaryResponse> Summaries { get; set; } = [];
+    public int TotalCount { get; set; }
 }
 
 public sealed class PagedSalesCallsResponse

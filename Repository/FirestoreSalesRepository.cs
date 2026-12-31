@@ -46,8 +46,8 @@ public sealed class FirestoreSalesRepository(
     public Task<IReadOnlyList<SalesCall>> GetCallRecordsAsync(string salesRepEmail, DateTime fromDate, DateTime toDate, CancellationToken cancellationToken = default) =>
         salesCalls.GetCallRecordsAsync(salesRepEmail, fromDate, toDate, cancellationToken);
 
-    public Task<IReadOnlyList<SalesCall>> GetCallRecordsForAccountAsync(string accountName, CancellationToken cancellationToken = default) =>
-        salesCalls.GetCallRecordsForAccountAsync(accountName, cancellationToken);
+    public Task<IReadOnlyList<SalesCall>> GetCallRecordsForAccountAsync(string accountName, string salesRepEmail, CancellationToken cancellationToken = default) =>
+        salesCalls.GetCallRecordsForAccountAsync(accountName, salesRepEmail, cancellationToken);
 
     public Task<IReadOnlyList<SalesCall>> GetUpComingCallRecordsAsync(string salesRepEmail, CancellationToken cancellationToken = default) =>
         salesCalls.GetUpComingCallRecordsAsync(salesRepEmail, cancellationToken);
